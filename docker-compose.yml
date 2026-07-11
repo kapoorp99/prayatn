@@ -1,0 +1,80 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: prayatn-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: prayatn
+      POSTGRES_USER: prayatn
+      POSTGRES_PASSWORD: prayatn
+    ports:
+      - '5432:5432'
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U prayatn -d prayatn']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - prayatn-dev
+
+  redis:
+    image: redis:8-alpine
+    container_name: prayatn-redis
+    restart: unless-stopped
+    ports:
+      - '6379:6379'
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - prayatn-dev
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    container_name: prayatn-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - '3000:3000'
+    environment:
+      - PORT=3000
+      - DATABASE_URL=postgres://prayatn:prayatn@postgres:5432/prayatn
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - JWT_SECRET=replace-with-a-long-random-secret
+      - APP_ENCRYPTION_KEY=replace-with-32-byte-base64-key
+    networks:
+      - prayatn-dev
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    container_name: prayatn-web
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - '4200:80'
+    networks:
+      - prayatn-dev
+
+networks:
+  prayatn-dev:
+    driver: bridge
+
+volumes:
+  postgres-data:
+  redis-data:

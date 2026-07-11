@@ -1,0 +1,15 @@
+{
+  "name": "shared-events",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "libs/shared-events/src",
+  "projectType": "library",
+  "tags": ["scope:shared", "type:events"],
+  "targets": {
+    "typecheck": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "tsc -p libs/shared-events/tsconfig.json --noEmit"
+      }
+    }
+  }
+}
