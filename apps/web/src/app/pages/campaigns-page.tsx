@@ -31,7 +31,15 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { Add, Campaign, CheckCircle, Error, HourglassEmpty, Launch, Schedule } from '@mui/icons-material';
+import {
+  Add,
+  Campaign,
+  CheckCircle,
+  Error,
+  HourglassEmpty,
+  Launch,
+  Schedule,
+} from '@mui/icons-material';
 import { useEffect, useState } from 'react';
 import { apiFetch } from '../lib/http-client';
 import { useAuthStore } from '../stores/auth-store';
@@ -85,6 +93,7 @@ export function CampaignsPage() {
   const [templates, setTemplates] = useState<EmailTemplate[]>([]);
   const [sequences, setSequences] = useState<any[]>([]);
   const [groups, setGroups] = useState<ContactGroup[]>([]);
+  const [resumes, setResumes] = useState<any[]>([]);
 
   const [message, setMessage] = useState<string | null>(null);
 
@@ -94,16 +103,21 @@ export function CampaignsPage() {
 
   // Form selections
   const [campaignName, setCampaignName] = useState('');
-  const [outreachType, setOutreachType] = useState<'template' | 'sequence'>('template');
+  const [outreachType, setOutreachType] = useState<'template' | 'sequence'>(
+    'template',
+  );
   const [selectedTemplateId, setSelectedTemplateId] = useState('');
   const [selectedSequenceId, setSelectedSequenceId] = useState('');
   const [scheduledAt, setScheduledAt] = useState('');
-  const [timezone, setTimezone] = useState(Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const [timezone, setTimezone] = useState(
+    Intl.DateTimeFormat().resolvedOptions().timeZone,
+  );
   const [selectedAccountId, setSelectedAccountId] = useState('');
   const [selectedContactIds, setSelectedContactIds] = useState<string[]>([]);
   const [campaignGroupId, setCampaignGroupId] = useState('');
   const [personalizeWithAI, setPersonalizeWithAI] = useState(false);
   const [customAiInstructions, setCustomAiInstructions] = useState('');
+  const [selectedResumeId, setSelectedResumeId] = useState('');
 
   // Reschedule state
   const [rescheduleDialogOpen, setRescheduleDialogOpen] = useState(false);
@@ -121,23 +135,45 @@ export function CampaignsPage() {
 
   const loadData = async () => {
     try {
-      const fetchedCampaigns = await apiFetch<CampaignDto[]>('/outreach/campaigns', { accessToken });
+      const fetchedCampaigns = await apiFetch<CampaignDto[]>(
+        '/outreach/campaigns',
+        { accessToken },
+      );
       setCampaigns(fetchedCampaigns);
 
-      const fetchedAccounts = await apiFetch<ConnectedAccount[]>('/integrations/google/accounts', { accessToken });
-      setAccounts(fetchedAccounts.filter((acc) => acc.scopes.some((s) => s.toLowerCase().includes('gmail'))));
+      const fetchedAccounts = await apiFetch<ConnectedAccount[]>(
+        '/integrations/google/accounts',
+        { accessToken },
+      );
+      setAccounts(
+        fetchedAccounts.filter((acc) =>
+          acc.scopes.some((s) => s.toLowerCase().includes('gmail')),
+        ),
+      );
 
-      const fetchedContacts = await apiFetch<Contact[]>('/outreach/contacts', { accessToken });
+      const fetchedContacts = await apiFetch<Contact[]>('/outreach/contacts', {
+        accessToken,
+      });
       setContacts(fetchedContacts);
 
-      const fetchedTemplates = await apiFetch<EmailTemplate[]>('/outreach/templates', { accessToken });
+      const fetchedTemplates = await apiFetch<EmailTemplate[]>(
+        '/outreach/templates',
+        { accessToken },
+      );
       setTemplates(fetchedTemplates);
 
-      const fetchedSequences = await apiFetch<any[]>('/outreach/sequences', { accessToken });
+      const fetchedSequences = await apiFetch<any[]>('/outreach/sequences', {
+        accessToken,
+      });
       setSequences(fetchedSequences);
 
-      const fetchedGroups = await apiFetch<ContactGroup[]>('/outreach/groups', { accessToken });
+      const fetchedGroups = await apiFetch<ContactGroup[]>('/outreach/groups', {
+        accessToken,
+      });
       setGroups(fetchedGroups);
+
+      const fetchedResumes = await apiFetch<any[]>('/resumes', { accessToken });
+      setResumes(fetchedResumes);
     } catch (err) {
       console.error('Failed to load campaigns wizard data', err);
     }
@@ -184,12 +220,19 @@ export function CampaignsPage() {
           sequenceId: outreachType === 'sequence' ? selectedSequenceId : null,
           senderAccountId: selectedAccountId,
           recipientIds: selectedContactIds,
-          personalizeWithAI: outreachType === 'template' ? personalizeWithAI : false,
-          customAiInstructions: outreachType === 'template' ? customAiInstructions : '',
+          personalizeWithAI:
+            outreachType === 'template' ? personalizeWithAI : false,
+          customAiInstructions:
+            outreachType === 'template' ? customAiInstructions : '',
           scheduledAt: scheduledAt || null,
+          resumeId: selectedResumeId || null,
         }),
       });
-      setMessage(scheduledAt ? 'Campaign scheduled successfully.' : 'Campaign launched successfully in the background.');
+      setMessage(
+        scheduledAt
+          ? 'Campaign scheduled successfully.'
+          : 'Campaign launched successfully in the background.',
+      );
       setOpenWizard(false);
       setCampaignName('');
       setSelectedTemplateId('');
@@ -200,6 +243,7 @@ export function CampaignsPage() {
       setSelectedContactIds([]);
       setPersonalizeWithAI(false);
       setCustomAiInstructions('');
+      setSelectedResumeId('');
       setActiveStep(0);
       await loadData();
     } catch (err: any) {
@@ -208,7 +252,12 @@ export function CampaignsPage() {
   };
 
   const handleCancelSchedule = async (campaignId: string) => {
-    if (!window.confirm('Are you sure you want to cancel the schedule for this campaign?')) return;
+    if (
+      !window.confirm(
+        'Are you sure you want to cancel the schedule for this campaign?',
+      )
+    )
+      return;
     try {
       await apiFetch(`/outreach/campaigns/${campaignId}/cancel-schedule`, {
         method: 'POST',
@@ -223,7 +272,11 @@ export function CampaignsPage() {
 
   const handleOpenReschedule = (campaign: CampaignDto) => {
     setRescheduleCampaignId(campaign.id);
-    setRescheduleTime(campaign.scheduled_at ? new Date(campaign.scheduled_at).toISOString().slice(0, 16) : '');
+    setRescheduleTime(
+      campaign.scheduled_at
+        ? new Date(campaign.scheduled_at).toISOString().slice(0, 16)
+        : '',
+    );
     setRescheduleDialogOpen(true);
   };
 
@@ -248,7 +301,7 @@ export function CampaignsPage() {
 
   const handleSelectContact = (id: string) => {
     setSelectedContactIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
     );
   };
 
@@ -265,8 +318,8 @@ export function CampaignsPage() {
 
       const templateBody = await apiFetch<any>(
         `/outreach/templates/${aiAssistantTemplateId}`,
-        { accessToken }
-      ).then(res => res || { body: '', subject: '' });
+        { accessToken },
+      ).then((res) => res || { body: '', subject: '' });
 
       const result = await apiFetch<{ subject: string; body: string }>(
         '/ai/outreach/generate',
@@ -279,7 +332,7 @@ export function CampaignsPage() {
             campaignTemplateBody: templateBody.body || '',
             subjectTemplate: templateBody.subject || '',
           }),
-        }
+        },
       );
       setGeneratedSubject(result.subject);
       setGeneratedBody(result.body);
@@ -309,28 +362,50 @@ export function CampaignsPage() {
         switch (row.status) {
           case 'completed':
             return (
-              <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center', color: 'success.main' }}>
+              <Stack
+                direction="row"
+                spacing={0.5}
+                sx={{ alignItems: 'center', color: 'success.main' }}
+              >
                 <CheckCircle fontSize="inherit" />
-                <Typography variant="caption" sx={{ fontWeight: 700 }}>Completed</Typography>
+                <Typography variant="caption" sx={{ fontWeight: 700 }}>
+                  Completed
+                </Typography>
               </Stack>
             );
           case 'scheduled':
             return (
-              <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center', color: 'secondary.main' }}>
+              <Stack
+                direction="row"
+                spacing={0.5}
+                sx={{ alignItems: 'center', color: 'secondary.main' }}
+              >
                 <Schedule fontSize="inherit" />
-                <Typography variant="caption" sx={{ fontWeight: 700 }}>Scheduled</Typography>
+                <Typography variant="caption" sx={{ fontWeight: 700 }}>
+                  Scheduled
+                </Typography>
               </Stack>
             );
           case 'processing':
             return (
-              <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center', color: 'warning.main' }}>
+              <Stack
+                direction="row"
+                spacing={0.5}
+                sx={{ alignItems: 'center', color: 'warning.main' }}
+              >
                 <HourglassEmpty fontSize="inherit" />
-                <Typography variant="caption" sx={{ fontWeight: 700 }}>Sending...</Typography>
+                <Typography variant="caption" sx={{ fontWeight: 700 }}>
+                  Sending...
+                </Typography>
               </Stack>
             );
           default:
             return (
-              <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center', color: 'text.secondary' }}>
+              <Stack
+                direction="row"
+                spacing={0.5}
+                sx={{ alignItems: 'center', color: 'text.secondary' }}
+              >
                 <HourglassEmpty fontSize="inherit" />
                 <Typography variant="caption">{row.status}</Typography>
               </Stack>
@@ -353,7 +428,10 @@ export function CampaignsPage() {
       render: (row: CampaignDto) => {
         if (row.status === 'scheduled' && row.scheduled_at) {
           return (
-            <Typography variant="body2" sx={{ color: 'secondary.main', fontWeight: 600 }}>
+            <Typography
+              variant="body2"
+              sx={{ color: 'secondary.main', fontWeight: 600 }}
+            >
               {new Date(row.scheduled_at).toLocaleString()}
             </Typography>
           );
@@ -368,10 +446,19 @@ export function CampaignsPage() {
         if (row.status === 'scheduled') {
           return (
             <Stack direction="row" spacing={1}>
-              <Button size="small" variant="outlined" onClick={() => handleOpenReschedule(row)}>
+              <Button
+                size="small"
+                variant="outlined"
+                onClick={() => handleOpenReschedule(row)}
+              >
                 Reschedule
               </Button>
-              <Button size="small" variant="outlined" color="error" onClick={() => handleCancelSchedule(row.id)}>
+              <Button
+                size="small"
+                variant="outlined"
+                color="error"
+                onClick={() => handleCancelSchedule(row.id)}
+              >
                 Cancel
               </Button>
             </Stack>
@@ -382,26 +469,39 @@ export function CampaignsPage() {
     },
   ];
 
-  const steps = outreachType === 'template'
-    ? ['Setup', 'Recipients', 'Personalization', 'Review & Launch']
-    : ['Setup', 'Recipients', 'Review & Launch'];
+  const steps =
+    outreachType === 'template'
+      ? ['Setup', 'Recipients', 'Personalization', 'Review & Launch']
+      : ['Setup', 'Recipients', 'Review & Launch'];
 
   return (
     <Stack spacing={3}>
-      <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center' }}>
+      <Stack
+        direction="row"
+        sx={{ justifyContent: 'space-between', alignItems: 'center' }}
+      >
         <Stack>
           <Typography variant="h4" sx={{ fontWeight: 700 }}>
             Outreach Campaigns
           </Typography>
           <Typography variant="body2" color="text.secondary">
-            Coordinate bulk email campaigns using connected Gmail accounts and custom templates.
+            Coordinate bulk email campaigns using connected Gmail accounts and
+            custom templates.
           </Typography>
         </Stack>
         <Stack direction="row" spacing={2}>
-          <Button variant="outlined" startIcon={<Campaign />} onClick={() => setOpenAiAssistant(true)}>
+          <Button
+            variant="outlined"
+            startIcon={<Campaign />}
+            onClick={() => setOpenAiAssistant(true)}
+          >
             AI Email Writer
           </Button>
-          <Button variant="contained" startIcon={<Add />} onClick={() => setOpenWizard(true)}>
+          <Button
+            variant="contained"
+            startIcon={<Add />}
+            onClick={() => setOpenWizard(true)}
+          >
             New Campaign
           </Button>
         </Stack>
@@ -416,8 +516,15 @@ export function CampaignsPage() {
       <CommonTable columns={columns} rows={campaigns} />
 
       {/* Campaign Wizard Dialog */}
-      <Dialog open={openWizard} onClose={() => setOpenWizard(false)} maxWidth="md" fullWidth>
-        <DialogTitle sx={{ fontWeight: 700 }}>Create Outreach Campaign</DialogTitle>
+      <Dialog
+        open={openWizard}
+        onClose={() => setOpenWizard(false)}
+        maxWidth="md"
+        fullWidth
+      >
+        <DialogTitle sx={{ fontWeight: 700 }}>
+          Create Outreach Campaign
+        </DialogTitle>
         <DialogContent>
           <Stepper activeStep={activeStep} sx={{ py: 2 }}>
             {steps.map((label) => (
@@ -443,13 +550,23 @@ export function CampaignsPage() {
                     row
                     value={outreachType}
                     onChange={(e) => {
-                      setOutreachType(e.target.value as 'template' | 'sequence');
+                      setOutreachType(
+                        e.target.value as 'template' | 'sequence',
+                      );
                       setSelectedTemplateId('');
                       setSelectedSequenceId('');
                     }}
                   >
-                    <FormControlLabel value="template" control={<Radio />} label="Standard Template Campaign" />
-                    <FormControlLabel value="sequence" control={<Radio />} label="Automated Follow-up Sequence" />
+                    <FormControlLabel
+                      value="template"
+                      control={<Radio />}
+                      label="Standard Template Campaign"
+                    />
+                    <FormControlLabel
+                      value="sequence"
+                      control={<Radio />}
+                      label="Automated Follow-up Sequence"
+                    />
                   </RadioGroup>
                 </FormControl>
 
@@ -500,6 +617,24 @@ export function CampaignsPage() {
                   </Select>
                 </FormControl>
 
+                <FormControl fullWidth>
+                  <InputLabel>Attach Resume (Optional)</InputLabel>
+                  <Select
+                    value={selectedResumeId}
+                    onChange={(e) => setSelectedResumeId(e.target.value)}
+                    label="Attach Resume (Optional)"
+                  >
+                    <MenuItem value="">
+                      <em>None (No Resume Attachment)</em>
+                    </MenuItem>
+                    {resumes.map((res) => (
+                      <MenuItem key={res.id} value={res.id}>
+                        {res.name}
+                      </MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+
                 <Typography variant="subtitle2" sx={{ fontWeight: 700, mt: 1 }}>
                   Scheduling (Optional)
                 </Typography>
@@ -531,9 +666,10 @@ export function CampaignsPage() {
             {activeStep === 1 && (
               <Stack spacing={2} sx={{ mt: 1 }}>
                 <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
-                  Select Recipient Contacts ({selectedContactIds.length} selected)
+                  Select Recipient Contacts ({selectedContactIds.length}{' '}
+                  selected)
                 </Typography>
-                
+
                 <FormControl fullWidth size="small">
                   <InputLabel>Select from Contact Group</InputLabel>
                   <Select
@@ -544,7 +680,10 @@ export function CampaignsPage() {
                       setCampaignGroupId(groupId);
                       if (!groupId) return;
                       try {
-                        const members = await apiFetch<Contact[]>(`/outreach/groups/${groupId}/members`, { accessToken });
+                        const members = await apiFetch<Contact[]>(
+                          `/outreach/groups/${groupId}/members`,
+                          { accessToken },
+                        );
                         const memberIds = members.map((m) => m.id);
                         setSelectedContactIds(memberIds);
                       } catch (err) {
@@ -561,30 +700,47 @@ export function CampaignsPage() {
                   </Select>
                 </FormControl>
 
-                <TableContainer component={Paper} variant="outlined" sx={{ maxHeight: 280, overflowY: 'auto' }}>
+                <TableContainer
+                  component={Paper}
+                  variant="outlined"
+                  sx={{ maxHeight: 280, overflowY: 'auto' }}
+                >
                   <Table size="small">
                     <TableHead>
                       <TableRow>
                         <TableCell padding="checkbox">
                           <Checkbox
-                            checked={selectedContactIds.length === contacts.length && contacts.length > 0}
+                            checked={
+                              selectedContactIds.length === contacts.length &&
+                              contacts.length > 0
+                            }
                             onChange={(e) =>
                               setSelectedContactIds(
-                                e.target.checked ? contacts.map((c) => c.id) : []
+                                e.target.checked
+                                  ? contacts.map((c) => c.id)
+                                  : [],
                               )
                             }
                           />
                         </TableCell>
                         <TableCell sx={{ fontWeight: 700 }}>Name</TableCell>
                         <TableCell sx={{ fontWeight: 700 }}>Email</TableCell>
-                        <TableCell sx={{ fontWeight: 700 }}>Organization</TableCell>
+                        <TableCell sx={{ fontWeight: 700 }}>
+                          Organization
+                        </TableCell>
                       </TableRow>
                     </TableHead>
                     <TableBody>
                       {contacts.map((contact) => (
-                        <TableRow key={contact.id} hover onClick={() => handleSelectContact(contact.id)}>
+                        <TableRow
+                          key={contact.id}
+                          hover
+                          onClick={() => handleSelectContact(contact.id)}
+                        >
                           <TableCell padding="checkbox">
-                            <Checkbox checked={selectedContactIds.includes(contact.id)} />
+                            <Checkbox
+                              checked={selectedContactIds.includes(contact.id)}
+                            />
                           </TableCell>
                           <TableCell>{contact.name}</TableCell>
                           <TableCell>{contact.email}</TableCell>
@@ -625,59 +781,93 @@ export function CampaignsPage() {
             )}
 
             {/* Review & Launch */}
-            {((outreachType === 'template' && activeStep === 3) || (outreachType === 'sequence' && activeStep === 2)) && (
+            {((outreachType === 'template' && activeStep === 3) ||
+              (outreachType === 'sequence' && activeStep === 2)) && (
               <Stack spacing={2} sx={{ mt: 1 }}>
                 <Typography variant="h6" sx={{ fontWeight: 700 }}>
                   Review Campaign Details
                 </Typography>
                 <Grid container spacing={2}>
                   <Grid item xs={6}>
-                    <Typography variant="caption" color="text.secondary">Campaign Name</Typography>
-                    <Typography variant="body2" sx={{ fontWeight: 700 }}>{campaignName}</Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      Campaign Name
+                    </Typography>
+                    <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                      {campaignName}
+                    </Typography>
                   </Grid>
                   <Grid item xs={6}>
-                    <Typography variant="caption" color="text.secondary">Outreach Type</Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      Outreach Type
+                    </Typography>
                     <Typography variant="body2" sx={{ fontWeight: 700 }}>
-                      {outreachType === 'template' ? 'Standard Template' : 'Follow-up Sequence'}
+                      {outreachType === 'template'
+                        ? 'Standard Template'
+                        : 'Follow-up Sequence'}
                     </Typography>
                   </Grid>
                   {outreachType === 'template' ? (
                     <Grid item xs={6}>
-                      <Typography variant="caption" color="text.secondary">Template Selected</Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        Template Selected
+                      </Typography>
                       <Typography variant="body2" sx={{ fontWeight: 700 }}>
-                        {templates.find((t) => t.id === selectedTemplateId)?.name}
+                        {
+                          templates.find((t) => t.id === selectedTemplateId)
+                            ?.name
+                        }
                       </Typography>
                     </Grid>
                   ) : (
                     <Grid item xs={6}>
-                      <Typography variant="caption" color="text.secondary">Sequence Selected</Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        Sequence Selected
+                      </Typography>
                       <Typography variant="body2" sx={{ fontWeight: 700 }}>
-                        {sequences.find((s) => s.id === selectedSequenceId)?.name}
+                        {
+                          sequences.find((s) => s.id === selectedSequenceId)
+                            ?.name
+                        }
                       </Typography>
                     </Grid>
                   )}
                   <Grid item xs={6}>
-                    <Typography variant="caption" color="text.secondary">Sender Account</Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      Sender Account
+                    </Typography>
                     <Typography variant="body2" sx={{ fontWeight: 700 }}>
                       {accounts.find((a) => a.id === selectedAccountId)?.email}
                     </Typography>
                   </Grid>
                   <Grid item xs={6}>
-                    <Typography variant="caption" color="text.secondary">Recipients Count</Typography>
-                    <Typography variant="body2" sx={{ fontWeight: 700 }}>{selectedContactIds.length} contacts</Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      Recipients Count
+                    </Typography>
+                    <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                      {selectedContactIds.length} contacts
+                    </Typography>
                   </Grid>
                   {outreachType === 'template' && (
                     <Grid item xs={12}>
-                      <Typography variant="caption" color="text.secondary">AI Personalization</Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        AI Personalization
+                      </Typography>
                       <Typography variant="body2" sx={{ fontWeight: 700 }}>
-                        {personalizeWithAI ? 'Enabled (Google Gemini)' : 'Disabled'}
+                        {personalizeWithAI
+                          ? 'Enabled (Google Gemini)'
+                          : 'Disabled'}
                       </Typography>
                     </Grid>
                   )}
                   {scheduledAt && (
                     <Grid item xs={12}>
-                      <Typography variant="caption" color="text.secondary">Scheduled Send Time</Typography>
-                      <Typography variant="body2" sx={{ fontWeight: 700, color: 'secondary.main' }}>
+                      <Typography variant="caption" color="text.secondary">
+                        Scheduled Send Time
+                      </Typography>
+                      <Typography
+                        variant="body2"
+                        sx={{ fontWeight: 700, color: 'secondary.main' }}
+                      >
                         {new Date(scheduledAt).toLocaleString()} ({timezone})
                       </Typography>
                     </Grid>
@@ -704,8 +894,13 @@ export function CampaignsPage() {
       </Dialog>
 
       {/* Reschedule Campaign Dialog */}
-      <Dialog open={rescheduleDialogOpen} onClose={() => setRescheduleDialogOpen(false)}>
-        <DialogTitle sx={{ fontWeight: 700 }}>Reschedule Campaign Send Time</DialogTitle>
+      <Dialog
+        open={rescheduleDialogOpen}
+        onClose={() => setRescheduleDialogOpen(false)}
+      >
+        <DialogTitle sx={{ fontWeight: 700 }}>
+          Reschedule Campaign Send Time
+        </DialogTitle>
         <DialogContent>
           <Box sx={{ mt: 2, minWidth: 280 }}>
             <TextField
@@ -727,12 +922,20 @@ export function CampaignsPage() {
       </Dialog>
 
       {/* AI Email Writer Assistant Dialog */}
-      <Dialog open={openAiAssistant} onClose={() => setOpenAiAssistant(false)} maxWidth="md" fullWidth>
-        <DialogTitle sx={{ fontWeight: 700 }}>AI Personalized Outreach Writer</DialogTitle>
+      <Dialog
+        open={openAiAssistant}
+        onClose={() => setOpenAiAssistant(false)}
+        maxWidth="md"
+        fullWidth
+      >
+        <DialogTitle sx={{ fontWeight: 700 }}>
+          AI Personalized Outreach Writer
+        </DialogTitle>
         <DialogContent>
           <Stack spacing={3} sx={{ mt: 1 }}>
             <Typography variant="body2" color="text.secondary">
-              Personalize a template for a specific contact using your AI-configured preferences and professional profile details.
+              Personalize a template for a specific contact using your
+              AI-configured preferences and professional profile details.
             </Typography>
 
             <Grid container spacing={2}>
@@ -783,14 +986,31 @@ export function CampaignsPage() {
             <Button
               variant="contained"
               onClick={handleGenerateOutreachEmail}
-              disabled={isGeneratingEmail || !aiAssistantContactId || !aiAssistantTemplateId}
+              disabled={
+                isGeneratingEmail ||
+                !aiAssistantContactId ||
+                !aiAssistantTemplateId
+              }
             >
-              {isGeneratingEmail ? 'Generating Personalization...' : 'Generate Email with AI'}
+              {isGeneratingEmail
+                ? 'Generating Personalization...'
+                : 'Generate Email with AI'}
             </Button>
 
             {(generatedSubject || generatedBody) && (
-              <Stack spacing={2} sx={{ mt: 2, p: 2, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
-                <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>AI Personalization Result</Typography>
+              <Stack
+                spacing={2}
+                sx={{
+                  mt: 2,
+                  p: 2,
+                  border: '1px solid',
+                  borderColor: 'divider',
+                  borderRadius: 1.5,
+                }}
+              >
+                <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
+                  AI Personalization Result
+                </Typography>
                 <TextField
                   label="Subject Line"
                   value={generatedSubject}
@@ -810,7 +1030,9 @@ export function CampaignsPage() {
                   <Button
                     variant="outlined"
                     onClick={() => {
-                      navigator.clipboard.writeText(`Subject: ${generatedSubject}\n\n${generatedBody}`);
+                      navigator.clipboard.writeText(
+                        `Subject: ${generatedSubject}\n\n${generatedBody}`,
+                      );
                       alert('Copied personalized email!');
                     }}
                   >
@@ -821,7 +1043,9 @@ export function CampaignsPage() {
                     onClick={() => {
                       // Apply: Save to template drafts or download
                       setOpenAiAssistant(false);
-                      setMessage('Outreach email personalization generated and copied to clipboard.');
+                      setMessage(
+                        'Outreach email personalization generated and copied to clipboard.',
+                      );
                     }}
                   >
                     Apply to Outreach

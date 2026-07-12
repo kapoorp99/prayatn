@@ -1,4 +1,11 @@
-import { BadRequestException, Injectable, Logger, OnModuleInit, OnApplicationShutdown } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  OnModuleInit,
+  OnApplicationShutdown,
+} from '@nestjs/common';
+import { readFile } from 'fs/promises';
 import { ConfigService } from '@nestjs/config';
 import { SecretsService } from '../secrets/secrets.service';
 import { AiProviderService } from '../integrations/ai-provider.service';
@@ -50,15 +57,25 @@ export class OutreachService implements OnModuleInit, OnApplicationShutdown {
     return { success: true };
   }
 
-  async importContactsCsv(userId: string, csvContent: string): Promise<{ imported: number }> {
-    const lines = csvContent.split('\n').map((line) => line.trim()).filter(Boolean);
+  async importContactsCsv(
+    userId: string,
+    csvContent: string,
+  ): Promise<{ imported: number }> {
+    const lines = csvContent
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean);
     if (lines.length <= 1) return { imported: 0 };
 
-    const headers = lines[0].split(',').map((h) => h.trim().replace(/^["']|["']$/g, ''));
+    const headers = lines[0]
+      .split(',')
+      .map((h) => h.trim().replace(/^["']|["']$/g, ''));
     let importedCount = 0;
 
     for (let i = 1; i < lines.length; i++) {
-      const values = lines[i].split(',').map((v) => v.trim().replace(/^["']|["']$/g, ''));
+      const values = lines[i]
+        .split(',')
+        .map((v) => v.trim().replace(/^["']|["']$/g, ''));
       if (values.length < headers.length) continue;
 
       const row: Record<string, string> = {};
@@ -80,7 +97,12 @@ export class OutreachService implements OnModuleInit, OnApplicationShutdown {
         linkedin: row['linkedin'] || null,
         website: row['website'] || null,
         phone: row['phone'] || null,
-        tags: row['tags'] ? row['tags'].split(';').map((t) => t.trim()).filter(Boolean) : [],
+        tags: row['tags']
+          ? row['tags']
+              .split(';')
+              .map((t) => t.trim())
+              .filter(Boolean)
+          : [],
         notes: row['notes'] || null,
       });
       importedCount++;
@@ -176,7 +198,9 @@ export class OutreachService implements OnModuleInit, OnApplicationShutdown {
     );
     const storedKey = geminiKeyResult.rows[0]?.encrypted_api_key;
     if (!storedKey) {
-      throw new BadRequestException('Gemini API key is not configured in Settings.');
+      throw new BadRequestException(
+        'Gemini API key is not configured in Settings.',
+      );
     }
     const apiKey = this.secrets.decrypt(storedKey);
 
@@ -226,7 +250,7 @@ export class OutreachService implements OnModuleInit, OnApplicationShutdown {
         throw new Error(`Gemini personalization API failed: ${errText}`);
       }
 
-      const resJson = await response.json() as any;
+      const resJson = (await response.json()) as any;
       const responseText = resJson.candidates?.[0]?.content?.parts?.[0]?.text;
       const parsed = JSON.parse(responseText.trim());
 
@@ -258,6 +282,7 @@ export class OutreachService implements OnModuleInit, OnApplicationShutdown {
     customAiInstructions = '',
     scheduledAt?: string,
     sequenceId?: string,
+    resumeId?: string | null,
   ) {
     if (sequenceId) {
       const campaign = await this.repo.createCampaign({
@@ -268,6 +293,7 @@ export class OutreachService implements OnModuleInit, OnApplicationShutdown {
         sender_account_id: senderAccountId,
         status: 'completed',
         scheduled_at: scheduledAt ? new Date(scheduledAt) : null,
+        resume_id: resumeId || null,
       });
 
       await this.enrollContactsInSequence(
@@ -288,6 +314,7 @@ export class OutreachService implements OnModuleInit, OnApplicationShutdown {
       sender_account_id: senderAccountId,
       status: scheduledAt ? 'scheduled' : 'draft',
       scheduled_at: scheduledAt ? new Date(scheduledAt) : null,
+      resume_id: resumeId || null,
     });
 
     const emailPayloads: {
@@ -303,7 +330,12 @@ export class OutreachService implements OnModuleInit, OnApplicationShutdown {
 
       if (templateId) {
         if (personalizeWithAI) {
-          const aiResult = await this.personalizeWithAI(userId, contactId, templateId, customAiInstructions);
+          const aiResult = await this.personalizeWithAI(
+            userId,
+            contactId,
+            templateId,
+            customAiInstructions,
+          );
           subject = aiResult.subject;
           body = aiResult.body;
         } else {
@@ -339,12 +371,29 @@ export class OutreachService implements OnModuleInit, OnApplicationShutdown {
     await this.repo.updateCampaignStatus(userId, campaignId, 'processing');
     const queuedEmails = await this.repo.getQueuedEmailsForCampaign(campaignId);
 
+    const campaignResult = await this.repo['database'].query<{
+      resume_id: string | null;
+    }>('select resume_id from outreach_campaigns where id = $1', [campaignId]);
+    const resumeId = campaignResult.rows[0]?.resume_id;
+    let resume = null;
+    if (resumeId) {
+      resume = await this.getResumeFile(userId, resumeId);
+    }
+
     for (const email of queuedEmails) {
       let contactName = 'Unknown Contact';
       try {
-        const contact = await this.repo.findContactById(userId, email.contact_id);
+        const contact = await this.repo.findContactById(
+          userId,
+          email.contact_id,
+        );
         if (!contact) {
-          await this.repo.updateCampaignEmailStatus(email.id, 'failed', null, 'Contact not found');
+          await this.repo.updateCampaignEmailStatus(
+            email.id,
+            'failed',
+            null,
+            'Contact not found',
+          );
           continue;
         }
         contactName = contact.name;
@@ -355,13 +404,25 @@ export class OutreachService implements OnModuleInit, OnApplicationShutdown {
           contact.email,
           email.subject,
           email.body,
+          resume,
         );
 
-        await this.repo.updateCampaignEmailStatus(email.id, 'sent', sentId, null, threadId);
+        await this.repo.updateCampaignEmailStatus(
+          email.id,
+          'sent',
+          sentId,
+          null,
+          threadId,
+        );
       } catch (err: any) {
         this.logger.error(`Failed to send campaign email ${email.id}`, err);
-        await this.repo.updateCampaignEmailStatus(email.id, 'failed', null, err.message || 'Unknown send error');
-        
+        await this.repo.updateCampaignEmailStatus(
+          email.id,
+          'failed',
+          null,
+          err.message || 'Unknown send error',
+        );
+
         void this.eventBus.publish(
           this.eventBus.create('email.failed', {
             userId,
@@ -376,7 +437,7 @@ export class OutreachService implements OnModuleInit, OnApplicationShutdown {
 
     try {
       const campaigns = await this.repo.listCampaignes(userId);
-      const campaign = campaigns.find(c => c.id === campaignId);
+      const campaign = campaigns.find((c) => c.id === campaignId);
       if (campaign) {
         void this.eventBus.publish(
           this.eventBus.create('campaign.completed', {
@@ -396,6 +457,7 @@ export class OutreachService implements OnModuleInit, OnApplicationShutdown {
     toEmail: string,
     subject: string,
     body: string,
+    resume?: { name: string; buffer: Buffer; mimeType: string } | null,
   ): Promise<{ id: string; threadId: string }> {
     const accountResult = await this.repo['database'].query<{
       id: string;
@@ -427,18 +489,49 @@ export class OutreachService implements OnModuleInit, OnApplicationShutdown {
       throw new Error('Gmail credentials token refresh failed');
     }
 
-    const tokenData = await tokenResponse.json() as { access_token: string };
+    const tokenData = (await tokenResponse.json()) as { access_token: string };
     const accessToken = tokenData.access_token;
 
-    const messageParts = [
-      `To: ${toEmail}`,
-      `Subject: ${subject}`,
-      'Content-Type: text/html; charset=utf-8',
-      'MIME-Version: 1.0',
-      '',
-      body,
-    ];
-    const rawMessage = Buffer.from(messageParts.join('\r\n')).toString('base64url');
+    let rawMessage = '';
+
+    if (resume) {
+      const boundary = `__boundary_relation_${randomUUID()}__`;
+      const base64File = resume.buffer.toString('base64');
+      const chunkedBase64 = base64File.replace(/(.{76})/g, '$1\r\n');
+
+      const messageParts = [
+        `To: ${toEmail}`,
+        `Subject: ${subject}`,
+        'MIME-Version: 1.0',
+        `Content-Type: multipart/mixed; boundary="${boundary}"`,
+        '',
+        `--${boundary}`,
+        'Content-Type: text/html; charset=utf-8',
+        'Content-Transfer-Encoding: 7bit',
+        '',
+        body,
+        '',
+        `--${boundary}`,
+        `Content-Type: ${resume.mimeType}; name="${resume.name}"`,
+        `Content-Disposition: attachment; filename="${resume.name}"`,
+        'Content-Transfer-Encoding: base64',
+        '',
+        chunkedBase64,
+        '',
+        `--${boundary}--`,
+      ];
+      rawMessage = Buffer.from(messageParts.join('\r\n')).toString('base64url');
+    } else {
+      const messageParts = [
+        `To: ${toEmail}`,
+        `Subject: ${subject}`,
+        'Content-Type: text/html; charset=utf-8',
+        'MIME-Version: 1.0',
+        '',
+        body,
+      ];
+      rawMessage = Buffer.from(messageParts.join('\r\n')).toString('base64url');
+    }
 
     const sendResponse = await fetch(
       'https://gmail.googleapis.com/gmail/v1/users/me/messages/send',
@@ -457,7 +550,10 @@ export class OutreachService implements OnModuleInit, OnApplicationShutdown {
       throw new Error(`Gmail API send failed: ${errText}`);
     }
 
-    const sendData = await sendResponse.json() as { id: string; threadId: string };
+    const sendData = (await sendResponse.json()) as {
+      id: string;
+      threadId: string;
+    };
 
     try {
       await this.applyOutreachLabel(accessToken, sendData.id);
@@ -472,46 +568,57 @@ export class OutreachService implements OnModuleInit, OnApplicationShutdown {
     const labelName = 'Prayatn-Outreach';
 
     // List labels
-    const listRes = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/labels', {
-      headers: { Authorization: `Bearer ${accessToken}` },
-    });
+    const listRes = await fetch(
+      'https://gmail.googleapis.com/gmail/v1/users/me/labels',
+      {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      },
+    );
     let labelId = '';
     if (listRes.ok) {
-      const data = await listRes.json() as { labels: { id: string; name: string }[] };
+      const data = (await listRes.json()) as {
+        labels: { id: string; name: string }[];
+      };
       const match = data.labels.find((l) => l.name === labelName);
       if (match) labelId = match.id;
     }
 
     // Create label if not exists
     if (!labelId) {
-      const createRes = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/labels', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          'Content-Type': 'application/json',
+      const createRes = await fetch(
+        'https://gmail.googleapis.com/gmail/v1/users/me/labels',
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            name: labelName,
+            labelListVisibility: 'labelShow',
+            messageListVisibility: 'show',
+          }),
         },
-        body: JSON.stringify({
-          name: labelName,
-          labelListVisibility: 'labelShow',
-          messageListVisibility: 'show',
-        }),
-      });
+      );
       if (createRes.ok) {
-        const newLabel = await createRes.json() as { id: string };
+        const newLabel = (await createRes.json()) as { id: string };
         labelId = newLabel.id;
       }
     }
 
     // Modify message to add label
     if (labelId) {
-      await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${messageId}/modify`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          'Content-Type': 'application/json',
+      await fetch(
+        `https://gmail.googleapis.com/gmail/v1/users/me/messages/${messageId}/modify`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ addLabelIds: [labelId] }),
         },
-        body: JSON.stringify({ addLabelIds: [labelId] }),
-      });
+      );
     }
   }
 
@@ -546,7 +653,10 @@ export class OutreachService implements OnModuleInit, OnApplicationShutdown {
   }
 
   async processScheduledCampaigns() {
-    const result = await this.repo['database'].query<{ id: string; user_id: string }>(
+    const result = await this.repo['database'].query<{
+      id: string;
+      user_id: string;
+    }>(
       "select id, user_id from outreach_campaigns where status = 'scheduled' and scheduled_at <= now()",
     );
     for (const row of result.rows) {
@@ -556,7 +666,11 @@ export class OutreachService implements OnModuleInit, OnApplicationShutdown {
     }
   }
 
-  async updateCampaignSchedule(userId: string, id: string, scheduledAt: string | null) {
+  async updateCampaignSchedule(
+    userId: string,
+    id: string,
+    scheduledAt: string | null,
+  ) {
     const date = scheduledAt ? new Date(scheduledAt) : null;
     const status = date ? 'scheduled' : 'draft';
     await this.repo.updateCampaignSchedule(userId, id, date, status);
@@ -596,7 +710,11 @@ export class OutreachService implements OnModuleInit, OnApplicationShutdown {
     return this.getSequence(userId, seq.id);
   }
 
-  async updateSequence(userId: string, id: string, input: { name: string; is_active: boolean; steps: any[] }) {
+  async updateSequence(
+    userId: string,
+    id: string,
+    input: { name: string; is_active: boolean; steps: any[] },
+  ) {
     await this.repo.updateSequence(userId, id, input.name, input.is_active);
     await this.repo.deleteSequenceSteps(id);
     if (input.steps && Array.isArray(input.steps)) {
@@ -630,7 +748,10 @@ export class OutreachService implements OnModuleInit, OnApplicationShutdown {
     const firstSendAt = scheduledAt ? new Date(scheduledAt) : new Date();
 
     for (const contactId of contactIds) {
-      const active = await this.repo.getActiveEnrollmentForContact(userId, contactId);
+      const active = await this.repo.getActiveEnrollmentForContact(
+        userId,
+        contactId,
+      );
       if (active) continue;
 
       const enrollment = await this.repo.enrollInSequence(
@@ -645,12 +766,17 @@ export class OutreachService implements OnModuleInit, OnApplicationShutdown {
     return enrollments;
   }
 
-  async updateEnrollmentStatus(userId: string, enrollmentId: string, status: 'active' | 'paused') {
+  async updateEnrollmentStatus(
+    userId: string,
+    enrollmentId: string,
+    status: 'active' | 'paused',
+  ) {
     const query = await this.repo['database'].query(
       'select 1 from followup_sequence_enrollments where user_id = $1 and id = $2',
       [userId, enrollmentId],
     );
-    if (query.rowCount === 0) throw new BadRequestException('Enrollment not found');
+    if (query.rowCount === 0)
+      throw new BadRequestException('Enrollment not found');
 
     await this.repo.updateEnrollment(enrollmentId, { status });
     return { success: true };
@@ -661,7 +787,8 @@ export class OutreachService implements OnModuleInit, OnApplicationShutdown {
       'select 1 from followup_sequence_enrollments where user_id = $1 and id = $2',
       [userId, enrollmentId],
     );
-    if (query.rowCount === 0) throw new BadRequestException('Enrollment not found');
+    if (query.rowCount === 0)
+      throw new BadRequestException('Enrollment not found');
 
     await this.repo.updateEnrollment(enrollmentId, { status: 'completed' });
     return { success: true };
@@ -674,14 +801,20 @@ export class OutreachService implements OnModuleInit, OnApplicationShutdown {
       try {
         await this.executeSequenceStep(enrollment);
       } catch (err) {
-        this.logger.error(`Failed to process sequence enrollment ${enrollment.id}`, err);
+        this.logger.error(
+          `Failed to process sequence enrollment ${enrollment.id}`,
+          err,
+        );
       }
     }
   }
 
   async executeSequenceStep(enrollment: FollowupSequenceEnrollmentRecord) {
     const userId = enrollment.user_id;
-    const contact = await this.repo.findContactById(userId, enrollment.contact_id);
+    const contact = await this.repo.findContactById(
+      userId,
+      enrollment.contact_id,
+    );
     if (!contact) {
       await this.repo.updateEnrollment(enrollment.id, { status: 'completed' });
       return;
@@ -696,23 +829,33 @@ export class OutreachService implements OnModuleInit, OnApplicationShutdown {
       [userId, enrollment.contact_id],
     );
     if (Number(replyCheck.rows[0].count) > 0) {
-      await this.repo.updateEnrollment(enrollment.id, { status: 'stopped_replied' });
+      await this.repo.updateEnrollment(enrollment.id, {
+        status: 'stopped_replied',
+      });
       return;
     }
 
     const steps = await this.repo.listSequenceSteps(enrollment.sequence_id);
-    const currentStep = steps.find((s) => s.step_number === enrollment.current_step_number);
+    const currentStep = steps.find(
+      (s) => s.step_number === enrollment.current_step_number,
+    );
     if (!currentStep) {
       await this.repo.updateEnrollment(enrollment.id, { status: 'completed' });
       return;
     }
 
-    const template = await this.repo.findTemplateById(userId, currentStep.template_id);
+    const template = await this.repo.findTemplateById(
+      userId,
+      currentStep.template_id,
+    );
     if (template) {
       const subject = this.interpolate(template.subject, contact);
       const body = this.interpolate(template.body, contact);
 
-      const sequence = await this.repo.findSequenceById(userId, enrollment.sequence_id);
+      const sequence = await this.repo.findSequenceById(
+        userId,
+        enrollment.sequence_id,
+      );
       const campaignName = `${sequence?.name || 'Sequence'} - Step ${currentStep.step_number}`;
 
       const stepCampaign = await this.repo.createCampaign({
@@ -742,8 +885,18 @@ export class OutreachService implements OnModuleInit, OnApplicationShutdown {
           body,
         );
 
-        await this.repo.updateCampaignEmailStatus(emailId, 'sent', sentId, null, threadId);
-        await this.repo.updateCampaignStatus(userId, stepCampaign.id, 'completed');
+        await this.repo.updateCampaignEmailStatus(
+          emailId,
+          'sent',
+          sentId,
+          null,
+          threadId,
+        );
+        await this.repo.updateCampaignStatus(
+          userId,
+          stepCampaign.id,
+          'completed',
+        );
       } catch (err: any) {
         await this.repo.updateCampaignEmailStatus(
           emailId,
@@ -763,16 +916,22 @@ export class OutreachService implements OnModuleInit, OnApplicationShutdown {
       }
     }
 
-    const nextStep = steps.find((s) => s.step_number === enrollment.current_step_number + 1);
+    const nextStep = steps.find(
+      (s) => s.step_number === enrollment.current_step_number + 1,
+    );
     if (nextStep) {
       const now = new Date();
       let nextSendAt = new Date();
       if (nextStep.delay_unit === 'minutes') {
         nextSendAt = new Date(now.getTime() + nextStep.delay_value * 60 * 1000);
       } else if (nextStep.delay_unit === 'hours') {
-        nextSendAt = new Date(now.getTime() + nextStep.delay_value * 60 * 60 * 1000);
+        nextSendAt = new Date(
+          now.getTime() + nextStep.delay_value * 60 * 60 * 1000,
+        );
       } else {
-        nextSendAt = new Date(now.getTime() + nextStep.delay_value * 24 * 60 * 60 * 1000);
+        nextSendAt = new Date(
+          now.getTime() + nextStep.delay_value * 24 * 60 * 60 * 1000,
+        );
       }
 
       await this.repo.updateEnrollment(enrollment.id, {
@@ -808,7 +967,10 @@ export class OutreachService implements OnModuleInit, OnApplicationShutdown {
       try {
         await this.syncRepliesForAccount(account);
       } catch (err) {
-        this.logger.error(`Failed to sync replies for account ${account.email}`, err);
+        this.logger.error(
+          `Failed to sync replies for account ${account.email}`,
+          err,
+        );
       }
     }
   }
@@ -860,7 +1022,7 @@ export class OutreachService implements OnModuleInit, OnApplicationShutdown {
     });
 
     if (!tokenResponse.ok) return;
-    const tokenData = await tokenResponse.json() as { access_token: string };
+    const tokenData = (await tokenResponse.json()) as { access_token: string };
     const accessToken = tokenData.access_token;
 
     for (const email of pendingEmails.rows) {
@@ -871,14 +1033,16 @@ export class OutreachService implements OnModuleInit, OnApplicationShutdown {
         );
 
         if (!threadRes.ok) continue;
-        const threadData = await threadRes.json() as { messages: any[] };
+        const threadData = (await threadRes.json()) as { messages: any[] };
 
         if (threadData.messages && threadData.messages.length > 1) {
           const contactEmailNorm = email.contact_email.trim().toLowerCase();
 
           const reply = threadData.messages.find((msg) => {
             const headers = msg.payload?.headers || [];
-            const fromHeader = headers.find((h: any) => h.name.toLowerCase() === 'from')?.value || '';
+            const fromHeader =
+              headers.find((h: any) => h.name.toLowerCase() === 'from')
+                ?.value || '';
             return fromHeader.toLowerCase().includes(contactEmailNorm);
           });
 
@@ -901,7 +1065,9 @@ export class OutreachService implements OnModuleInit, OnApplicationShutdown {
               }),
             );
 
-            this.logger.log(`Detected reply on thread ${email.thread_id} from ${email.contact_email}`);
+            this.logger.log(
+              `Detected reply on thread ${email.thread_id} from ${email.contact_email}`,
+            );
           }
         }
       } catch (e) {
@@ -919,7 +1085,11 @@ export class OutreachService implements OnModuleInit, OnApplicationShutdown {
     return this.repo.getContactAnalytics(userId);
   }
 
-  async getTemplateAnalytics(userId: string, startDate?: string, endDate?: string) {
+  async getTemplateAnalytics(
+    userId: string,
+    startDate?: string,
+    endDate?: string,
+  ) {
     return this.repo.getTemplateAnalytics(userId, startDate, endDate);
   }
 
@@ -957,10 +1127,15 @@ export class OutreachService implements OnModuleInit, OnApplicationShutdown {
       [userId, contactId],
     );
 
-    const totalSent = sentEmails.rows.filter(e => e.status === 'sent').length;
-    const totalReplies = sentEmails.rows.filter(e => e.replied_at !== null).length;
-    const totalFailed = sentEmails.rows.filter(e => e.status === 'failed').length;
-    const lastOutreach = sentEmails.rows.find(e => e.status === 'sent')?.sent_at || null;
+    const totalSent = sentEmails.rows.filter((e) => e.status === 'sent').length;
+    const totalReplies = sentEmails.rows.filter(
+      (e) => e.replied_at !== null,
+    ).length;
+    const totalFailed = sentEmails.rows.filter(
+      (e) => e.status === 'failed',
+    ).length;
+    const lastOutreach =
+      sentEmails.rows.find((e) => e.status === 'sent')?.sent_at || null;
 
     const suggestions: string[] = [];
     if (sentEmails.rowCount === 0) {
@@ -970,12 +1145,16 @@ export class OutreachService implements OnModuleInit, OnApplicationShutdown {
       const lastEmail = sentEmails.rows[0];
       if (lastEmail.status === 'failed') {
         suggestions.push('Verify email address spelling');
-        suggestions.push('Resolve delivery error: ' + (lastEmail.error || 'unknown'));
+        suggestions.push(
+          'Resolve delivery error: ' + (lastEmail.error || 'unknown'),
+        );
       } else if (lastEmail.replied_at) {
         suggestions.push('Review reply and draft response');
         suggestions.push('Add internal candidate notes');
       } else if (lastEmail.status === 'sent') {
-        const sentTime = lastEmail.sent_at ? new Date(lastEmail.sent_at).getTime() : 0;
+        const sentTime = lastEmail.sent_at
+          ? new Date(lastEmail.sent_at).getTime()
+          : 0;
         const diffDays = (Date.now() - sentTime) / (1000 * 60 * 60 * 24);
         if (diffDays >= 3) {
           suggestions.push('Send a friendly follow-up email');
@@ -986,10 +1165,18 @@ export class OutreachService implements OnModuleInit, OnApplicationShutdown {
       }
     }
 
-    const timeline = sentEmails.rows.map(e => ({
+    const timeline = sentEmails.rows.map((e) => ({
       id: e.id,
-      type: e.replied_at ? 'reply' : e.status === 'failed' ? 'fail' : 'outreach',
-      title: e.replied_at ? 'Candidate Replied' : e.status === 'failed' ? 'Email Bounced' : 'Email Sent',
+      type: e.replied_at
+        ? 'reply'
+        : e.status === 'failed'
+          ? 'fail'
+          : 'outreach',
+      title: e.replied_at
+        ? 'Candidate Replied'
+        : e.status === 'failed'
+          ? 'Email Bounced'
+          : 'Email Sent',
       description: e.subject,
       timestamp: e.replied_at || e.sent_at || new Date(),
     }));
@@ -1008,12 +1195,41 @@ export class OutreachService implements OnModuleInit, OnApplicationShutdown {
       interactionCount: totalSent + totalReplies + totalFailed,
       lastOutreachDate: lastOutreach,
       replyCount: totalReplies,
-      replyHistory: sentEmails.rows.filter(e => e.replied_at !== null).map(e => ({
-        subject: 'Re: ' + e.subject,
-        repliedAt: e.replied_at,
-      })),
+      replyHistory: sentEmails.rows
+        .filter((e) => e.replied_at !== null)
+        .map((e) => ({
+          subject: 'Re: ' + e.subject,
+          repliedAt: e.replied_at,
+        })),
       suggestedNextActions: suggestions,
       timeline,
     };
+  }
+
+  async getResumeFile(
+    userId: string,
+    id: string,
+  ): Promise<{ name: string; buffer: Buffer; mimeType: string } | null> {
+    const result = await this.repo['database'].query<{
+      name: string;
+      file_path: string;
+      mime_type: string;
+    }>(
+      'select name, file_path, mime_type from resumes where user_id = $1 and id = $2',
+      [userId, id],
+    );
+    const row = result.rows[0];
+    if (!row) return null;
+
+    try {
+      const buffer = await readFile(row.file_path);
+      return {
+        name: row.name,
+        buffer,
+        mimeType: row.mime_type,
+      };
+    } catch (e) {
+      return null;
+    }
   }
 }

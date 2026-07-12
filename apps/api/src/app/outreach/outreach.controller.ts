@@ -60,7 +60,11 @@ export class OutreachController {
   }
 
   @Post('groups')
-  createGroup(@CurrentUser('sub') userId: string, @Body('name') name: string, @Body('description') desc?: string) {
+  createGroup(
+    @CurrentUser('sub') userId: string,
+    @Body('name') name: string,
+    @Body('description') desc?: string,
+  ) {
     return this.service.createGroup(userId, name, desc);
   }
 
@@ -131,7 +135,12 @@ export class OutreachController {
     @Body('templateId') templateId: string,
     @Body('customInstructions') customInstructions?: string,
   ) {
-    return this.service.personalizeWithAI(userId, contactId, templateId, customInstructions);
+    return this.service.personalizeWithAI(
+      userId,
+      contactId,
+      templateId,
+      customInstructions,
+    );
   }
 
   // --- CAMPAIGNS ---
@@ -151,6 +160,7 @@ export class OutreachController {
     @Body('customAiInstructions') customAiInstructions?: string,
     @Body('scheduledAt') scheduledAt?: string,
     @Body('sequenceId') sequenceId?: string,
+    @Body('resumeId') resumeId?: string | null,
   ) {
     return this.service.createAndLaunchCampaign(
       userId,
@@ -162,6 +172,7 @@ export class OutreachController {
       customAiInstructions ?? '',
       scheduledAt,
       sequenceId,
+      resumeId,
     );
   }
 
@@ -247,7 +258,10 @@ export class OutreachController {
   }
 
   @Post('sequences')
-  createSequence(@CurrentUser('sub') userId: string, @Body() body: { name: string; steps: any[] }) {
+  createSequence(
+    @CurrentUser('sub') userId: string,
+    @Body() body: { name: string; steps: any[] },
+  ) {
     return this.service.createSequence(userId, body);
   }
 
@@ -292,7 +306,10 @@ export class OutreachController {
   }
 
   @Delete('sequences/enrollments/:id')
-  cancelEnrollment(@CurrentUser('sub') userId: string, @Param('id') id: string) {
+  cancelEnrollment(
+    @CurrentUser('sub') userId: string,
+    @Param('id') id: string,
+  ) {
     return this.service.cancelEnrollment(userId, id);
   }
 }

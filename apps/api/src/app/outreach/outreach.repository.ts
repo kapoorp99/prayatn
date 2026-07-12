@@ -48,6 +48,7 @@ export interface CampaignRecord {
   sender_account_id: string;
   status: 'draft' | 'processing' | 'completed' | 'failed' | 'scheduled';
   scheduled_at: Date | null;
+  resume_id: string | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -274,6 +275,9 @@ export class OutreachRepository extends BaseRepository {
         'alter table outreach_campaigns add column if not exists sequence_id text references followup_sequences(id) on delete set null',
       );
       await this.database.query(
+        'alter table outreach_campaigns add column if not exists resume_id text references resumes(id) on delete set null',
+      );
+      await this.database.query(
         'alter table outreach_campaigns alter column template_id drop not null',
       );
 
@@ -294,7 +298,7 @@ export class OutreachRepository extends BaseRepository {
   async listContacts(userId: string): Promise<ContactRecord[]> {
     await this.ensureSchema();
     const result = await this.database.query<ContactRecord>(
-      'select * from contacts where user_id = $1 order by name asc',
+      'select * from contacts where user_id = $1 order by created_at desc',
       [userId],
     );
     return result.rows;
@@ -645,13 +649,14 @@ export class OutreachRepository extends BaseRepository {
     sender_account_id: string;
     status?: CampaignRecord['status'];
     scheduled_at?: Date | null;
+    resume_id?: string | null;
   }): Promise<CampaignRecord> {
     await this.ensureSchema();
     const id = randomUUID();
     const result = await this.database.query<CampaignRecord>(
       `
-        insert into outreach_campaigns (id, user_id, name, template_id, sequence_id, sender_account_id, status, scheduled_at)
-        values ($1, $2, $3, $4, $5, $6, $7, $8)
+        insert into outreach_campaigns (id, user_id, name, template_id, sequence_id, sender_account_id, status, scheduled_at, resume_id)
+        values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
         returning *
       `,
       [
@@ -663,6 +668,7 @@ export class OutreachRepository extends BaseRepository {
         input.sender_account_id,
         input.status ?? 'draft',
         input.scheduled_at ?? null,
+        input.resume_id ?? null,
       ],
     );
     return result.rows[0];
