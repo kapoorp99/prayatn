@@ -11,13 +11,15 @@ async function bootstrap() {
   const requiredEnv = ['DATABASE_URL', 'JWT_SECRET', 'APP_ENCRYPTION_KEY'];
   const missingEnv = requiredEnv.filter((key) => !process.env[key]);
   if (missingEnv.length > 0) {
-    console.error(`[Startup Failure] Missing required environment variables: ${missingEnv.join(', ')}`);
+    console.error(
+      `[Startup Failure] Missing required environment variables: ${missingEnv.join(', ')}`,
+    );
     process.exit(1);
   }
 
   const app = await NestFactory.create(AppModule, { bufferLogs: true });
   app.useLogger(app.get(Logger));
-  
+
   // Enable CORS
   app.enableCors({ origin: true, credentials: true });
 
@@ -25,16 +27,30 @@ async function bootstrap() {
   app.use((req: any, res: any, next: any) => {
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('X-XSS-Protection', '1; mode=block');
-    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline';");
+
+    const origin = req.headers.origin;
+    if (origin && origin.startsWith('chrome-extension://')) {
+      res.setHeader('Referrer-Policy', 'no-referrer');
+      res.setHeader(
+        'Content-Security-Policy',
+        `default-src 'self' ${origin}; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline';`,
+      );
+    } else {
+      res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+      res.setHeader(
+        'Content-Security-Policy',
+        "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline';",
+      );
+    }
     next();
   });
 
   // Custom In-Memory Rate Limiting Middleware
   const rateLimitMap = new Map<string, { count: number; resetTime: number }>();
   app.use((req: any, res: any, next: any) => {
-    const ip = req.ip || req.headers['x-forwarded-for'] || req.socket.remoteAddress;
+    const ip =
+      req.ip || req.headers['x-forwarded-for'] || req.socket.remoteAddress;
     const now = Date.now();
     const windowMs = 60 * 1000; // 1 minute
     const maxRequests = 300; // 300 requests/minute
