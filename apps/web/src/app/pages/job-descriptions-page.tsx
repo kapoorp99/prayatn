@@ -18,6 +18,7 @@ import { useEffect, useState } from 'react';
 import type { JobDescriptionDto } from '@prayatn/shared-types';
 import { apiFetch } from '../lib/http-client';
 import { useAuthStore } from '../stores/auth-store';
+import { CommonTable } from '../components/common-table';
 
 export function JobDescriptionsPage() {
   const accessToken = useAuthStore((state) => state.accessToken);
@@ -63,7 +64,10 @@ export function JobDescriptionsPage() {
     setOpen(true);
   };
 
-  const handleClose = () => {
+  const handleClose = (event?: React.SyntheticEvent, reason?: string) => {
+    if (reason === 'backdropClick' || reason === 'escapeKeyDown') {
+      return;
+    }
     setOpen(false);
     setEditingJd(null);
   };
@@ -91,7 +95,8 @@ export function JobDescriptionsPage() {
   };
 
   const handleDelete = async (id: string) => {
-    if (!confirm('Are you sure you want to delete this job description?')) return;
+    if (!confirm('Are you sure you want to delete this job description?'))
+      return;
     try {
       await apiFetch(`/job-descriptions/${id}`, {
         method: 'DELETE',
@@ -105,7 +110,10 @@ export function JobDescriptionsPage() {
 
   return (
     <Stack spacing={3}>
-      <Stack direction="row" justifyContent="space-between" alignItems="center">
+      <Stack
+        direction="row"
+        sx={{ justifyContent: 'space-between', alignItems: 'center' }}
+      >
         <Typography variant="h4" sx={{ fontWeight: 700 }}>
           Job Descriptions
         </Typography>
@@ -120,67 +128,117 @@ export function JobDescriptionsPage() {
       </Stack>
 
       {jds.length === 0 ? (
-        <Paper variant="outlined" sx={{ p: 4, textAlign: 'center', borderRadius: 2 }}>
+        <Paper
+          variant="outlined"
+          sx={{ p: 4, textAlign: 'center', borderRadius: 2 }}
+        >
           <Typography color="text.secondary">
-            No job descriptions saved yet. Add one to start analyzing your resumes!
+            No job descriptions saved yet. Add one to start analyzing your
+            resumes!
           </Typography>
         </Paper>
       ) : (
-        <Grid container spacing={2}>
-          {jds.map((jd) => (
-            <Grid item xs={12} md={6} key={jd.id}>
-              <Card variant="outlined" sx={{ borderRadius: 2, height: '100%', display: 'flex', flexDirection: 'column' }}>
-                <CardContent sx={{ flexGrow: 1 }}>
-                  <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
-                    <Stack>
-                      <Typography variant="h6" sx={{ fontWeight: 700 }}>
-                        {jd.title}
-                      </Typography>
-                      {jd.company && (
-                        <Typography variant="subtitle1" color="text.secondary">
-                          {jd.company}
-                        </Typography>
-                      )}
-                    </Stack>
-                    <Stack direction="row" spacing={0.5}>
-                      {jd.url && (
-                        <IconButton
-                          size="small"
-                          href={jd.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                        >
-                          <LinkIcon fontSize="small" />
-                        </IconButton>
-                      )}
-                      <IconButton size="small" onClick={() => handleOpen(jd)}>
-                        <Edit fontSize="small" />
-                      </IconButton>
-                      <IconButton size="small" color="error" onClick={() => handleDelete(jd.id)}>
-                        <Delete fontSize="small" />
-                      </IconButton>
-                    </Stack>
-                  </Stack>
+        // <Grid container spacing={2}>
+        //   {jds.map((jd) => (
+        //     <Grid item xs={12} md={6} key={jd.id}>
+        //       <Card variant="outlined" sx={{ borderRadius: 2, height: '100%', display: 'flex', flexDirection: 'column' }}>
+        //         <CardContent sx={{ flexGrow: 1 }}>
+        //           <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
+        //             <Stack>
+        //               <Typography variant="h6" sx={{ fontWeight: 700 }}>
+        //                 {jd.title}
+        //               </Typography>
+        //               {jd.company && (
+        //                 <Typography variant="subtitle1" color="text.secondary">
+        //                   {jd.company}
+        //                 </Typography>
+        //               )}
+        //             </Stack>
+        //             <Stack direction="row" spacing={0.5}>
+        //               {jd.url && (
+        //                 <IconButton
+        //                   size="small"
+        //                   href={jd.url}
+        //                   target="_blank"
+        //                   rel="noopener noreferrer"
+        //                 >
+        //                   <LinkIcon fontSize="small" />
+        //                 </IconButton>
+        //               )}
+        //               <IconButton size="small" onClick={() => handleOpen(jd)}>
+        //                 <Edit fontSize="small" />
+        //               </IconButton>
+        //               <IconButton size="small" color="error" onClick={() => handleDelete(jd.id)}>
+        //                 <Delete fontSize="small" />
+        //               </IconButton>
+        //             </Stack>
+        //           </Stack>
 
-                  <Typography
-                    variant="body2"
-                    color="text.secondary"
-                    sx={{
-                      mt: 2,
-                      display: '-webkit-box',
-                      WebkitLineClamp: 4,
-                      WebkitBoxOrient: 'vertical',
-                      overflow: 'hidden',
-                      whiteSpace: 'pre-wrap',
-                    }}
+        //           <Typography
+        //             variant="body2"
+        //             color="text.secondary"
+        //             sx={{
+        //               mt: 2,
+        //               display: '-webkit-box',
+        //               WebkitLineClamp: 4,
+        //               WebkitBoxOrient: 'vertical',
+        //               overflow: 'hidden',
+        //               whiteSpace: 'pre-wrap',
+        //             }}
+        //           >
+        //             {jd.rawText}
+        //           </Typography>
+        //         </CardContent>
+        //       </Card>
+        //     </Grid>
+        //   ))}
+        // </Grid>
+        <CommonTable
+          columns={[
+            { id: 'title', label: 'Job Title' },
+            { id: 'company', label: 'Company' },
+            {
+              id: 'url',
+              label: 'Job Posting URL',
+              render: (row) =>
+                row.url ? (
+                  <IconButton
+                    size="small"
+                    href={row.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
                   >
-                    {jd.rawText}
-                  </Typography>
-                </CardContent>
-              </Card>
-            </Grid>
-          ))}
-        </Grid>
+                    <LinkIcon fontSize="small" />
+                  </IconButton>
+                ) : null,
+            },
+            {
+              id: 'actions',
+              label: 'Actions',
+              render: (row) => (
+                <Stack direction="row" spacing={0.5}>
+                  <IconButton size="small" onClick={() => handleOpen(row)}>
+                    <Edit fontSize="small" />
+                  </IconButton>
+                  <IconButton
+                    size="small"
+                    color="error"
+                    onClick={() => handleDelete(row.id)}
+                  >
+                    <Delete fontSize="small" />
+                  </IconButton>
+                </Stack>
+              ),
+              align: 'center',
+            },
+          ]}
+          rows={jds.map((jd) => ({
+            id: jd.id,
+            title: jd.title,
+            company: jd.company,
+            url: jd.url,
+          }))}
+        />
       )}
 
       {/* Save / Edit Dialog */}
