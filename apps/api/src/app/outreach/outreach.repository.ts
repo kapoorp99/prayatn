@@ -102,7 +102,6 @@ export interface FollowupSequenceEnrollmentRecord {
   updated_at: Date;
 }
 
-
 @Injectable()
 export class OutreachRepository extends BaseRepository {
   private schemaReady = false;
@@ -268,12 +267,22 @@ export class OutreachRepository extends BaseRepository {
       `);
 
       // Alterations for existing setups
-      await this.database.query('alter table outreach_campaigns add column if not exists scheduled_at timestamptz');
-      await this.database.query('alter table outreach_campaigns add column if not exists sequence_id text references followup_sequences(id) on delete set null');
-      await this.database.query('alter table outreach_campaigns alter column template_id drop not null');
+      await this.database.query(
+        'alter table outreach_campaigns add column if not exists scheduled_at timestamptz',
+      );
+      await this.database.query(
+        'alter table outreach_campaigns add column if not exists sequence_id text references followup_sequences(id) on delete set null',
+      );
+      await this.database.query(
+        'alter table outreach_campaigns alter column template_id drop not null',
+      );
 
-      await this.database.query('alter table campaign_emails add column if not exists thread_id text');
-      await this.database.query('alter table campaign_emails add column if not exists replied_at timestamptz');
+      await this.database.query(
+        'alter table campaign_emails add column if not exists thread_id text',
+      );
+      await this.database.query(
+        'alter table campaign_emails add column if not exists replied_at timestamptz',
+      );
 
       this.schemaReady = true;
     })();
@@ -291,7 +300,10 @@ export class OutreachRepository extends BaseRepository {
     return result.rows;
   }
 
-  async findContactById(userId: string, id: string): Promise<ContactRecord | null> {
+  async findContactById(
+    userId: string,
+    id: string,
+  ): Promise<ContactRecord | null> {
     await this.ensureSchema();
     const result = await this.database.query<ContactRecord>(
       'select * from contacts where user_id = $1 and id = $2',
@@ -300,7 +312,10 @@ export class OutreachRepository extends BaseRepository {
     return result.rows[0] ?? null;
   }
 
-  async findContactByEmail(userId: string, email: string): Promise<ContactRecord | null> {
+  async findContactByEmail(
+    userId: string,
+    email: string,
+  ): Promise<ContactRecord | null> {
     await this.ensureSchema();
     const result = await this.database.query<ContactRecord>(
       'select * from contacts where user_id = $1 and email = $2',
@@ -359,7 +374,9 @@ export class OutreachRepository extends BaseRepository {
   async updateContact(
     userId: string,
     id: string,
-    update: Partial<Omit<ContactRecord, 'id' | 'user_id' | 'created_at' | 'updated_at'>>,
+    update: Partial<
+      Omit<ContactRecord, 'id' | 'user_id' | 'created_at' | 'updated_at'>
+    >,
   ): Promise<ContactRecord> {
     await this.ensureSchema();
     const fields: string[] = [];
@@ -367,9 +384,20 @@ export class OutreachRepository extends BaseRepository {
     let placeholderIdx = 3;
 
     Object.entries(update).forEach(([key, val]) => {
+      if (['id', 'user_id', 'created_at', 'updated_at'].includes(key)) {
+        return;
+      }
       fields.push(`${key} = $${placeholderIdx++}`);
       values.push(val);
     });
+
+    if (fields.length === 0) {
+      const contact = await this.findContactById(userId, id);
+      if (!contact) {
+        throw new Error(`Contact with ID ${id} not found`);
+      }
+      return contact;
+    }
 
     const query = `
       update contacts
@@ -408,7 +436,11 @@ export class OutreachRepository extends BaseRepository {
     return result.rows;
   }
 
-  async createGroup(userId: string, name: string, description?: string | null): Promise<GroupRecord> {
+  async createGroup(
+    userId: string,
+    name: string,
+    description?: string | null,
+  ): Promise<GroupRecord> {
     await this.ensureSchema();
     const id = randomUUID();
     const result = await this.database.query<GroupRecord>(
@@ -438,7 +470,10 @@ export class OutreachRepository extends BaseRepository {
     );
   }
 
-  async listGroupMembers(userId: string, groupId: string): Promise<ContactRecord[]> {
+  async listGroupMembers(
+    userId: string,
+    groupId: string,
+  ): Promise<ContactRecord[]> {
     await this.ensureSchema();
     const result = await this.database.query<ContactRecord>(
       `
@@ -464,7 +499,10 @@ export class OutreachRepository extends BaseRepository {
     );
   }
 
-  async removeContactFromGroup(groupId: string, contactId: string): Promise<void> {
+  async removeContactFromGroup(
+    groupId: string,
+    contactId: string,
+  ): Promise<void> {
     await this.ensureSchema();
     await this.database.query(
       'delete from contact_group_memberships where group_id = $1 and contact_id = $2',
@@ -482,7 +520,10 @@ export class OutreachRepository extends BaseRepository {
     return result.rows;
   }
 
-  async findTemplateById(userId: string, id: string): Promise<TemplateRecord | null> {
+  async findTemplateById(
+    userId: string,
+    id: string,
+  ): Promise<TemplateRecord | null> {
     await this.ensureSchema();
     const result = await this.database.query<TemplateRecord>(
       'select * from email_templates where user_id = $1 and id = $2',
@@ -506,7 +547,14 @@ export class OutreachRepository extends BaseRepository {
         values ($1, $2, $3, $4, $5, $6)
         returning *
       `,
-      [id, input.user_id, input.name, input.subject, input.body, input.category ?? null],
+      [
+        id,
+        input.user_id,
+        input.name,
+        input.subject,
+        input.body,
+        input.category ?? null,
+      ],
     );
     return result.rows[0];
   }
@@ -514,7 +562,9 @@ export class OutreachRepository extends BaseRepository {
   async updateTemplate(
     userId: string,
     id: string,
-    update: Partial<Omit<TemplateRecord, 'id' | 'user_id' | 'created_at' | 'updated_at'>>,
+    update: Partial<
+      Omit<TemplateRecord, 'id' | 'user_id' | 'created_at' | 'updated_at'>
+    >,
   ): Promise<TemplateRecord> {
     await this.ensureSchema();
     const fields: string[] = [];
@@ -545,9 +595,25 @@ export class OutreachRepository extends BaseRepository {
   }
 
   // --- CAMPAIGNS CRUD ---
-  async listCampaignes(userId: string): Promise<(CampaignRecord & { total: number; sent: number; failed: number; queued: number })[]> {
+  async listCampaignes(
+    userId: string,
+  ): Promise<
+    (CampaignRecord & {
+      total: number;
+      sent: number;
+      failed: number;
+      queued: number;
+    })[]
+  > {
     await this.ensureSchema();
-    const result = await this.database.query<CampaignRecord & { total: string; sent: string; failed: string; queued: string }>(
+    const result = await this.database.query<
+      CampaignRecord & {
+        total: string;
+        sent: string;
+        failed: string;
+        queued: string;
+      }
+    >(
       `
         select c.*,
           count(e.id) as total,
@@ -602,7 +668,11 @@ export class OutreachRepository extends BaseRepository {
     return result.rows[0];
   }
 
-  async updateCampaignStatus(userId: string, id: string, status: CampaignRecord['status']): Promise<void> {
+  async updateCampaignStatus(
+    userId: string,
+    id: string,
+    status: CampaignRecord['status'],
+  ): Promise<void> {
     await this.ensureSchema();
     await this.database.query(
       'update outreach_campaigns set status = $3, updated_at = now() where user_id = $1 and id = $2',
@@ -641,7 +711,10 @@ export class OutreachRepository extends BaseRepository {
     return result.rows;
   }
 
-  async findSequenceById(userId: string, id: string): Promise<FollowupSequenceRecord | null> {
+  async findSequenceById(
+    userId: string,
+    id: string,
+  ): Promise<FollowupSequenceRecord | null> {
     await this.ensureSchema();
     const result = await this.database.query<FollowupSequenceRecord>(
       'select * from followup_sequences where user_id = $1 and id = $2',
@@ -650,7 +723,10 @@ export class OutreachRepository extends BaseRepository {
     return result.rows[0] ?? null;
   }
 
-  async createSequence(userId: string, name: string): Promise<FollowupSequenceRecord> {
+  async createSequence(
+    userId: string,
+    name: string,
+  ): Promise<FollowupSequenceRecord> {
     await this.ensureSchema();
     const id = randomUUID();
     const result = await this.database.query<FollowupSequenceRecord>(
@@ -664,7 +740,12 @@ export class OutreachRepository extends BaseRepository {
     return result.rows[0];
   }
 
-  async updateSequence(userId: string, id: string, name: string, isActive: boolean): Promise<FollowupSequenceRecord> {
+  async updateSequence(
+    userId: string,
+    id: string,
+    name: string,
+    isActive: boolean,
+  ): Promise<FollowupSequenceRecord> {
     await this.ensureSchema();
     const result = await this.database.query<FollowupSequenceRecord>(
       `
@@ -687,7 +768,9 @@ export class OutreachRepository extends BaseRepository {
   }
 
   // --- SEQUENCE STEPS ---
-  async listSequenceSteps(sequenceId: string): Promise<FollowupSequenceStepRecord[]> {
+  async listSequenceSteps(
+    sequenceId: string,
+  ): Promise<FollowupSequenceStepRecord[]> {
     await this.ensureSchema();
     const result = await this.database.query<FollowupSequenceStepRecord>(
       'select * from followup_sequence_steps where sequence_id = $1 order by step_number asc',
@@ -755,7 +838,12 @@ export class OutreachRepository extends BaseRepository {
 
   async updateEnrollment(
     id: string,
-    update: Partial<Omit<FollowupSequenceEnrollmentRecord, 'id' | 'user_id' | 'created_at' | 'updated_at'>>,
+    update: Partial<
+      Omit<
+        FollowupSequenceEnrollmentRecord,
+        'id' | 'user_id' | 'created_at' | 'updated_at'
+      >
+    >,
   ): Promise<void> {
     await this.ensureSchema();
     const fields: string[] = [];
@@ -771,7 +859,11 @@ export class OutreachRepository extends BaseRepository {
     );
   }
 
-  async getEnrollmentForContact(userId: string, sequenceId: string, contactId: string): Promise<FollowupSequenceEnrollmentRecord | null> {
+  async getEnrollmentForContact(
+    userId: string,
+    sequenceId: string,
+    contactId: string,
+  ): Promise<FollowupSequenceEnrollmentRecord | null> {
     await this.ensureSchema();
     const result = await this.database.query<FollowupSequenceEnrollmentRecord>(
       'select * from followup_sequence_enrollments where user_id = $1 and sequence_id = $2 and contact_id = $3',
@@ -780,7 +872,10 @@ export class OutreachRepository extends BaseRepository {
     return result.rows[0] ?? null;
   }
 
-  async getActiveEnrollmentForContact(userId: string, contactId: string): Promise<FollowupSequenceEnrollmentRecord | null> {
+  async getActiveEnrollmentForContact(
+    userId: string,
+    contactId: string,
+  ): Promise<FollowupSequenceEnrollmentRecord | null> {
     await this.ensureSchema();
     const result = await this.database.query<FollowupSequenceEnrollmentRecord>(
       "select * from followup_sequence_enrollments where user_id = $1 and contact_id = $2 and status = 'active'",
@@ -811,7 +906,9 @@ export class OutreachRepository extends BaseRepository {
     }
   }
 
-  async getQueuedEmailsForCampaign(campaignId: string): Promise<CampaignEmailRecord[]> {
+  async getQueuedEmailsForCampaign(
+    campaignId: string,
+  ): Promise<CampaignEmailRecord[]> {
     await this.ensureSchema();
     const result = await this.database.query<CampaignEmailRecord>(
       `select * from campaign_emails where campaign_id = $1 and status = 'queued'`,
@@ -901,7 +998,10 @@ export class OutreachRepository extends BaseRepository {
       total: Number(r.total),
       sent: Number(r.sent),
       failed: Number(r.failed),
-      successRate: Number(r.total) > 0 ? Math.round((Number(r.sent) / Number(r.total)) * 100) : 0,
+      successRate:
+        Number(r.total) > 0
+          ? Math.round((Number(r.sent) / Number(r.total)) * 100)
+          : 0,
       createdAt: r.created_at,
     }));
   }
@@ -937,7 +1037,11 @@ export class OutreachRepository extends BaseRepository {
     }));
   }
 
-  async getTemplateAnalytics(userId: string, startDate?: string, endDate?: string) {
+  async getTemplateAnalytics(
+    userId: string,
+    startDate?: string,
+    endDate?: string,
+  ) {
     await this.ensureSchema();
     let query = `
       select
@@ -950,7 +1054,7 @@ export class OutreachRepository extends BaseRepository {
       left join outreach_campaigns c on t.id = c.template_id and c.user_id = $1
       left join campaign_emails e on c.id = e.campaign_id
     `;
-    
+
     const params: any[] = [userId];
     let placeholderIdx = 2;
     const filters: string[] = [];
@@ -1059,7 +1163,8 @@ export class OutreachRepository extends BaseRepository {
       totalEmailsFailed: totalFailed,
       totalTemplates: Number(row?.total_templates || 0),
       totalAiPersonalizations: Number(row?.total_ai_personalizations || 0),
-      overallSuccessRate: totalEmails > 0 ? Math.round((totalSent / totalEmails) * 100) : 0,
+      overallSuccessRate:
+        totalEmails > 0 ? Math.round((totalSent / totalEmails) * 100) : 0,
       dailyTrend: trend.rows.map((t) => ({
         day: t.day,
         sent: Number(t.sent),
