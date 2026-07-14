@@ -17,7 +17,9 @@ export class JwtAuthGuard implements CanActivate {
       .switchToHttp()
       .getRequest<Request & { user?: JwtPayload }>();
     const header = request.headers.authorization;
-    const token = header?.startsWith('Bearer ') ? header.slice(7) : null;
+    const token = header?.startsWith('Bearer ')
+      ? header.slice(7)
+      : (request.query.accessToken as string | undefined);
 
     if (!token) {
       throw new UnauthorizedException('Authentication is required');

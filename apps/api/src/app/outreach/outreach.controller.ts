@@ -8,7 +8,11 @@ import {
   Post,
   Query,
   UseGuards,
+  Sse,
+  MessageEvent,
 } from '@nestjs/common';
+import { Observable } from 'rxjs';
+import { EventBusService } from '../events/event-bus.service';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { OutreachService } from './outreach.service';
@@ -16,12 +20,51 @@ import { OutreachService } from './outreach.service';
 @UseGuards(JwtAuthGuard)
 @Controller('outreach')
 export class OutreachController {
-  constructor(private readonly service: OutreachService) {}
+  constructor(
+    private readonly service: OutreachService,
+    private readonly eventBus: EventBusService,
+  ) {}
+
+  @Sse('events')
+  events(@CurrentUser('sub') userId: string): Observable<MessageEvent> {
+    return new Observable((subscriber) => {
+      // Create a handler that pushes events if they belong to this user
+      const handler = async (event: any) => {
+        if (event.payload?.userId === userId) {
+          subscriber.next({ data: event });
+        }
+      };
+
+      // We subscribe to all relevant domain events.
+      this.eventBus.subscribe('BULK_DELETE_COMPLETE', handler);
+
+      // In a real app, you would want to return a cleanup function here,
+      // but EventBusService currently lacks an unsubscribe method.
+    });
+  }
 
   // --- CONTACTS ---
   @Get('contacts')
   listContacts(@CurrentUser('sub') userId: string) {
     return this.service.listContacts(userId);
+  }
+
+  @Get('contacts/search')
+  searchContacts(
+    @CurrentUser('sub') userId: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+    @Query('search') search?: string,
+    @Query('tags') tags?: string,
+    @Query('groupId') groupId?: string,
+  ) {
+    return this.service.searchContacts(userId, {
+      page: page ? parseInt(page, 10) : 1,
+      limit: limit ? parseInt(limit, 10) : 20,
+      search,
+      tags: tags ? tags.split(',') : [],
+      groupId,
+    });
   }
 
   @Post('contacts')

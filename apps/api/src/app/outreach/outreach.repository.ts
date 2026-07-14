@@ -288,6 +288,15 @@ export class OutreachRepository extends BaseRepository {
         'alter table campaign_emails add column if not exists replied_at timestamptz',
       );
 
+      // Indexes for Network/Scaling optimization
+      await this.database.query('create extension if not exists pg_trgm');
+      await this.database.query(
+        'create index if not exists idx_contacts_search on contacts using gin (name gin_trgm_ops, email gin_trgm_ops, organization gin_trgm_ops)',
+      );
+      await this.database.query(
+        'create index if not exists idx_contacts_tags on contacts using gin (tags)',
+      );
+
       this.schemaReady = true;
     })();
 
@@ -302,6 +311,63 @@ export class OutreachRepository extends BaseRepository {
       [userId],
     );
     return result.rows;
+  }
+
+  async searchContacts(
+    userId: string,
+    options: {
+      page: number;
+      limit: number;
+      search?: string;
+      tags?: string[];
+      groupId?: string;
+    },
+  ): Promise<{ items: ContactRecord[]; total: number }> {
+    await this.ensureSchema();
+
+    const { page, limit, search, tags, groupId } = options;
+    const offset = (page - 1) * limit;
+
+    const conditions: string[] = ['user_id = $1'];
+    const values: any[] = [userId];
+    let placeholderIdx = 2;
+
+    if (search) {
+      conditions.push(
+        `(name ilike $${placeholderIdx} or email ilike $${placeholderIdx} or organization ilike $${placeholderIdx} or role ilike $${placeholderIdx})`,
+      );
+      values.push(`%${search}%`);
+      placeholderIdx++;
+    }
+
+    if (tags && tags.length > 0) {
+      conditions.push(`tags && $${placeholderIdx}`);
+      values.push(tags);
+      placeholderIdx++;
+    }
+
+    if (groupId) {
+      conditions.push(
+        `id in (select contact_id from contact_group_memberships where group_id = $${placeholderIdx})`,
+      );
+      values.push(groupId);
+      placeholderIdx++;
+    }
+
+    const whereClause = conditions.join(' and ');
+
+    const countResult = await this.database.query<{ count: string }>(
+      `select count(*) from contacts where ${whereClause}`,
+      values,
+    );
+    const total = parseInt(countResult.rows[0].count, 10);
+
+    const itemsResult = await this.database.query<ContactRecord>(
+      `select * from contacts where ${whereClause} order by created_at desc limit $${placeholderIdx} offset $${placeholderIdx + 1}`,
+      [...values, limit, offset],
+    );
+
+    return { items: itemsResult.rows, total };
   }
 
   async findContactById(
@@ -599,9 +665,7 @@ export class OutreachRepository extends BaseRepository {
   }
 
   // --- CAMPAIGNS CRUD ---
-  async listCampaignes(
-    userId: string,
-  ): Promise<
+  async listCampaignes(userId: string): Promise<
     (CampaignRecord & {
       total: number;
       sent: number;

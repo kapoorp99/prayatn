@@ -10,6 +10,8 @@ import { ConfigService } from '@nestjs/config';
 import { SecretsService } from '../secrets/secrets.service';
 import { AiProviderService } from '../integrations/ai-provider.service';
 import { EventBusService } from '../events/event-bus.service';
+import { QueueService } from '../queue/queue.service';
+import { Job } from 'bullmq';
 import { randomUUID } from 'crypto';
 import {
   CampaignRecord,
@@ -32,11 +34,25 @@ export class OutreachService implements OnModuleInit, OnApplicationShutdown {
     private readonly config: ConfigService,
     private readonly aiProvider: AiProviderService,
     private readonly eventBus: EventBusService,
+    private readonly queue: QueueService,
   ) {}
 
   // --- CONTACTS ---
   async listContacts(userId: string) {
     return this.repo.listContacts(userId);
+  }
+
+  async searchContacts(
+    userId: string,
+    options: {
+      page: number;
+      limit: number;
+      search?: string;
+      tags?: string[];
+      groupId?: string;
+    },
+  ) {
+    return this.repo.searchContacts(userId, options);
   }
 
   async createContact(userId: string, input: any) {
@@ -53,8 +69,8 @@ export class OutreachService implements OnModuleInit, OnApplicationShutdown {
   }
 
   async bulkDeleteContacts(userId: string, ids: string[]) {
-    await this.repo.bulkDeleteContacts(userId, ids);
-    return { success: true };
+    await this.queue.addJob('bulkDeleteContacts', { userId, ids });
+    return { success: true, message: 'Bulk delete queued' };
   }
 
   async importContactsCsv(
@@ -634,6 +650,18 @@ export class OutreachService implements OnModuleInit, OnApplicationShutdown {
     this.schedulerInterval = setInterval(() => {
       void this.runScheduledTasks();
     }, 30000); // Check every 30 seconds
+
+    this.queue.registerHandler('bulkDeleteContacts', async (job: Job) => {
+      const { userId, ids } = job.data as { userId: string; ids: string[] };
+      this.logger.log(
+        `Executing bulk delete for user ${userId}, ${ids.length} contacts`,
+      );
+      await this.repo.bulkDeleteContacts(userId, ids);
+      await this.eventBus.publish(
+        this.eventBus.create('BULK_DELETE_COMPLETE', { userId }),
+      );
+      return { success: true };
+    });
   }
 
   onApplicationShutdown() {

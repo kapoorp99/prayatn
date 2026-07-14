@@ -22,9 +22,19 @@ import {
   Checkbox,
   FormControlLabel,
   CircularProgress,
+  Autocomplete,
 } from '@mui/material';
-import { Add, Delete, Edit, Group, GroupAdd, Timeline, UploadFile } from '@mui/icons-material';
-import { useEffect, useState } from 'react';
+import {
+  Add,
+  Delete,
+  Edit,
+  Group,
+  GroupAdd,
+  Timeline,
+  UploadFile,
+} from '@mui/icons-material';
+import { useEffect, useState, useMemo } from 'react';
+import debounce from 'lodash.debounce';
 import { apiFetch } from '../lib/http-client';
 import { useAuthStore } from '../stores/auth-store';
 import { CommonTable } from '../components/common-table';
@@ -49,6 +59,24 @@ interface ContactGroup {
 export function ContactsPage() {
   const accessToken = useAuthStore((state) => state.accessToken);
   const [contacts, setContacts] = useState<Contact[]>([]);
+  const [totalCount, setTotalCount] = useState(0);
+  const [paginationModel, setPaginationModel] = useState({
+    page: 0,
+    pageSize: 20,
+  });
+
+  // Debouncing Search
+  const [searchInput, setSearchInput] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+  const debouncedSetSearchQuery = useMemo(
+    () => debounce(setSearchQuery, 400),
+    [],
+  );
+
+  const [tagsFilter, setTagsFilter] = useState<string[]>([]);
+  const [loadingContacts, setLoadingContacts] = useState(false);
+  const [deletingRowIds, setDeletingRowIds] = useState<Set<string>>(new Set());
+
   const [groups, setGroups] = useState<ContactGroup[]>([]);
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
   const [groupMemberIds, setGroupMemberIds] = useState<string[]>([]);
@@ -59,18 +87,31 @@ export function ContactsPage() {
 
   // Modal Dialogs
   const [openContactDialog, setOpenContactDialog] = useState(false);
-  const [activeContact, setActiveContact] = useState<Partial<Contact> | null>(null);
+  const [activeContact, setActiveContact] = useState<Partial<Contact> | null>(
+    null,
+  );
   const [tagsString, setTagsString] = useState('');
 
   const [openGroupsDialog, setOpenGroupsDialog] = useState(false);
   const [groupsContact, setGroupsContact] = useState<Contact | null>(null);
-  const [contactGroupMemberships, setContactGroupMemberships] = useState<string[]>([]);
+  const [contactGroupMemberships, setContactGroupMemberships] = useState<
+    string[]
+  >([]);
   const [loadingMemberships, setLoadingMemberships] = useState(false);
 
   // Timeline dialog
   const [openTimeline, setOpenTimeline] = useState(false);
   const [timelineContact, setTimelineContact] = useState<Contact | null>(null);
-  const [timelineData, setTimelineData] = useState<{ emailId: string; campaignName: string; subject: string; status: string; sentAt: string | null; createdAt: string }[]>([]);
+  const [timelineData, setTimelineData] = useState<
+    {
+      emailId: string;
+      campaignName: string;
+      subject: string;
+      status: string;
+      sentAt: string | null;
+      createdAt: string;
+    }[]
+  >([]);
   const [loadingTimeline, setLoadingTimeline] = useState(false);
 
   const [openGroupDialog, setOpenGroupDialog] = useState(false);
@@ -80,20 +121,85 @@ export function ContactsPage() {
   const [openImportDialog, setOpenImportDialog] = useState(false);
   const [csvPaste, setCsvPaste] = useState('');
 
-  const loadData = async () => {
+  const loadContacts = async () => {
     try {
-      const fetchedContacts = await apiFetch<Contact[]>('/outreach/contacts', { accessToken });
-      setContacts(fetchedContacts);
+      setLoadingContacts(true);
+      const params = new URLSearchParams({
+        page: (paginationModel.page + 1).toString(),
+        limit: paginationModel.pageSize.toString(),
+      });
+      if (searchQuery) params.append('search', searchQuery);
+      if (tagsFilter.length > 0) params.append('tags', tagsFilter.join(','));
+      if (selectedGroupId) params.append('groupId', selectedGroupId);
 
-      const fetchedGroups = await apiFetch<ContactGroup[]>('/outreach/groups', { accessToken });
-      setGroups(fetchedGroups);
+      const res = await apiFetch<{ items: Contact[]; total: number }>(
+        `/outreach/contacts/search?${params.toString()}`,
+        { accessToken },
+      );
+      setContacts(res.items);
+      setTotalCount(res.total);
     } catch (err) {
-      console.error('Failed to load contacts or groups', err);
+      console.error('Failed to load contacts', err);
+    } finally {
+      setLoadingContacts(false);
     }
   };
 
+  const loadGroups = async () => {
+    try {
+      const fetchedGroups = await apiFetch<ContactGroup[]>('/outreach/groups', {
+        accessToken,
+      });
+      setGroups(fetchedGroups);
+    } catch (err) {
+      console.error('Failed to load groups', err);
+    }
+  };
+
+  const loadData = async () => {
+    await Promise.all([loadContacts(), loadGroups()]);
+  };
+
   useEffect(() => {
-    void loadData();
+    if (accessToken) {
+      void loadContacts();
+    }
+  }, [
+    accessToken,
+    paginationModel.page,
+    paginationModel.pageSize,
+    searchQuery,
+    tagsFilter,
+    selectedGroupId,
+  ]);
+
+  useEffect(() => {
+    if (accessToken) {
+      void loadGroups();
+    }
+  }, [accessToken]);
+
+  // SSE Subscription for Eventual Consistency
+  useEffect(() => {
+    if (!accessToken) return;
+    const source = new EventSource(
+      `/api/outreach/events?accessToken=${accessToken}`,
+    );
+
+    source.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data);
+        if (data.name === 'BULK_DELETE_COMPLETE') {
+          setSeverity('success');
+          setMessage('Bulk delete completed successfully!');
+          void loadContacts();
+        }
+      } catch (e) {
+        // ignore parse error
+      }
+    };
+
+    return () => source.close();
   }, [accessToken]);
 
   useEffect(() => {
@@ -103,7 +209,10 @@ export function ContactsPage() {
         return;
       }
       try {
-        const members = await apiFetch<Contact[]>(`/outreach/groups/${selectedGroupId}/members`, { accessToken });
+        const members = await apiFetch<Contact[]>(
+          `/outreach/groups/${selectedGroupId}/members`,
+          { accessToken },
+        );
         setGroupMemberIds(members.map((m) => m.id));
       } catch (err) {
         console.error('Failed to load group members', err);
@@ -152,15 +261,26 @@ export function ContactsPage() {
   };
 
   const handleDeleteContact = async (id: string) => {
-    if (!window.confirm('Are you sure you want to delete this contact?')) return;
+    if (!window.confirm('Are you sure you want to delete this contact?'))
+      return;
     try {
-      await apiFetch(`/outreach/contacts/${id}`, { method: 'DELETE', accessToken });
+      setDeletingRowIds((prev) => new Set(prev).add(id));
+      await apiFetch(`/outreach/contacts/${id}`, {
+        method: 'DELETE',
+        accessToken,
+      });
       setSeverity('success');
       setMessage('Contact deleted successfully.');
-      await loadData();
+      await loadContacts();
     } catch (err: any) {
       setSeverity('error');
       setMessage(err.message || 'Delete failed');
+    } finally {
+      setDeletingRowIds((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
     }
   };
 
@@ -187,11 +307,14 @@ export function ContactsPage() {
   const handleImportCsv = async () => {
     if (!csvPaste) return;
     try {
-      const result = await apiFetch<{ imported: number }>('/outreach/contacts/import', {
-        method: 'POST',
-        accessToken,
-        body: JSON.stringify({ csv: csvPaste }),
-      });
+      const result = await apiFetch<{ imported: number }>(
+        '/outreach/contacts/import',
+        {
+          method: 'POST',
+          accessToken,
+          body: JSON.stringify({ csv: csvPaste }),
+        },
+      );
       setSeverity('success');
       setMessage(`Successfully imported ${result.imported} contacts.`);
       setOpenImportDialog(false);
@@ -210,7 +333,10 @@ export function ContactsPage() {
     const memberOf: string[] = [];
     for (const group of groups) {
       try {
-        const members = await apiFetch<Contact[]>(`/outreach/groups/${group.id}/members`, { accessToken });
+        const members = await apiFetch<Contact[]>(
+          `/outreach/groups/${group.id}/members`,
+          { accessToken },
+        );
         if (members.some((m) => m.id === contact.id)) {
           memberOf.push(group.id);
         }
@@ -224,7 +350,9 @@ export function ContactsPage() {
 
   const handleToggleGroupMembership = (groupId: string) => {
     setContactGroupMemberships((prev) =>
-      prev.includes(groupId) ? prev.filter((id) => id !== groupId) : [...prev, groupId],
+      prev.includes(groupId)
+        ? prev.filter((id) => id !== groupId)
+        : [...prev, groupId],
     );
   };
 
@@ -233,8 +361,13 @@ export function ContactsPage() {
     try {
       for (const group of groups) {
         const isChecked = contactGroupMemberships.includes(group.id);
-        const members = await apiFetch<Contact[]>(`/outreach/groups/${group.id}/members`, { accessToken });
-        const isCurrentlyMember = members.some((m) => m.id === groupsContact.id);
+        const members = await apiFetch<Contact[]>(
+          `/outreach/groups/${group.id}/members`,
+          { accessToken },
+        );
+        const isCurrentlyMember = members.some(
+          (m) => m.id === groupsContact.id,
+        );
 
         if (isChecked && !isCurrentlyMember) {
           await apiFetch(`/outreach/groups/${group.id}/members`, {
@@ -243,17 +376,23 @@ export function ContactsPage() {
             body: JSON.stringify({ contactId: groupsContact.id }),
           });
         } else if (!isChecked && isCurrentlyMember) {
-          await apiFetch(`/outreach/groups/${group.id}/members/${groupsContact.id}`, {
-            method: 'DELETE',
-            accessToken,
-          });
+          await apiFetch(
+            `/outreach/groups/${group.id}/members/${groupsContact.id}`,
+            {
+              method: 'DELETE',
+              accessToken,
+            },
+          );
         }
       }
       setOpenGroupsDialog(false);
       setSeverity('success');
       setMessage('Group memberships updated successfully.');
       if (selectedGroupId) {
-        const members = await apiFetch<Contact[]>(`/outreach/groups/${selectedGroupId}/members`, { accessToken });
+        const members = await apiFetch<Contact[]>(
+          `/outreach/groups/${selectedGroupId}/members`,
+          { accessToken },
+        );
         setGroupMemberIds(members.map((m) => m.id));
       }
     } catch (err: any) {
@@ -261,10 +400,6 @@ export function ContactsPage() {
       setMessage(err.message || 'Failed to update group memberships');
     }
   };
-
-  const filteredContacts = selectedGroupId
-    ? contacts.filter((c) => groupMemberIds.includes(c.id))
-    : contacts;
 
   const columns = [
     {
@@ -296,7 +431,13 @@ export function ContactsPage() {
       render: (row: Contact) => (
         <Stack direction="row" spacing={0.5} sx={{ flexWrap: 'wrap' }}>
           {row.tags.map((t) => (
-            <Chip key={t} label={t} size="small" variant="outlined" sx={{ height: 20, fontSize: '0.7rem' }} />
+            <Chip
+              key={t}
+              label={t}
+              size="small"
+              variant="outlined"
+              sx={{ height: 20, fontSize: '0.7rem' }}
+            />
           ))}
           {row.tags.length === 0 ? '—' : null}
         </Stack>
@@ -328,7 +469,8 @@ export function ContactsPage() {
               setLoadingTimeline(true);
               try {
                 const data = await apiFetch<any>(
-                  `/outreach/contacts/${row.id}/insights`, { accessToken },
+                  `/outreach/contacts/${row.id}/insights`,
+                  { accessToken },
                 );
                 setTimelineData(data);
               } catch (err) {
@@ -349,9 +491,17 @@ export function ContactsPage() {
           >
             <Group fontSize="small" />
           </IconButton>
-          <IconButton size="small" color="error" onClick={() => handleDeleteContact(row.id)}>
-            <Delete fontSize="small" />
-          </IconButton>
+          {deletingRowIds.has(row.id) ? (
+            <CircularProgress size={20} sx={{ m: 1 }} />
+          ) : (
+            <IconButton
+              size="small"
+              color="error"
+              onClick={() => handleDeleteContact(row.id)}
+            >
+              <Delete fontSize="small" />
+            </IconButton>
+          )}
         </Stack>
       ),
     },
@@ -359,13 +509,17 @@ export function ContactsPage() {
 
   return (
     <Stack spacing={3}>
-      <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center' }}>
+      <Stack
+        direction="row"
+        sx={{ justifyContent: 'space-between', alignItems: 'center' }}
+      >
         <Stack>
           <Typography variant="h4" sx={{ fontWeight: 700 }}>
             Contacts
           </Typography>
           <Typography variant="body2" color="text.secondary">
-            Manage your network, candidates, recruiters, and customize lists for campaign targeting.
+            Manage your network, candidates, recruiters, and customize lists for
+            campaign targeting.
           </Typography>
         </Stack>
         <Stack direction="row" spacing={1}>
@@ -380,7 +534,15 @@ export function ContactsPage() {
             variant="contained"
             startIcon={<Add />}
             onClick={() => {
-              setActiveContact({ name: '', email: '', organization: '', role: '', tags: [], linkedin: '', phone: '' });
+              setActiveContact({
+                name: '',
+                email: '',
+                organization: '',
+                role: '',
+                tags: [],
+                linkedin: '',
+                phone: '',
+              });
               setTagsString('');
               setOpenContactDialog(true);
             }}
@@ -400,7 +562,14 @@ export function ContactsPage() {
         {/* Left sidebar: Groups list */}
         <Grid size={{ xs: 12, md: 3 }}>
           <Paper variant="outlined" sx={{ borderRadius: 3, p: 2 }}>
-            <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
+            <Stack
+              direction="row"
+              sx={{
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                mb: 2,
+              }}
+            >
               <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
                 Groups
               </Typography>
@@ -423,7 +592,10 @@ export function ContactsPage() {
                   onClick={() => setSelectedGroupId(group.id)}
                   sx={{ borderRadius: 2 }}
                 >
-                  <ListItemText primary={group.name} secondary={group.description} />
+                  <ListItemText
+                    primary={group.name}
+                    secondary={group.description}
+                  />
                 </ListItemButton>
               ))}
             </List>
@@ -432,12 +604,53 @@ export function ContactsPage() {
 
         {/* Right Area: Contacts list Table */}
         <Grid size={{ xs: 12, md: 9 }}>
-          <CommonTable columns={columns} rows={filteredContacts} />
+          <Stack spacing={2} sx={{ mb: 2 }} direction="row">
+            <TextField
+              size="small"
+              placeholder="Search by name, email, org..."
+              value={searchInput}
+              onChange={(e) => {
+                setSearchInput(e.target.value);
+                debouncedSetSearchQuery(e.target.value);
+              }}
+              sx={{ width: 300, bgcolor: 'background.paper' }}
+            />
+            <Autocomplete
+              multiple
+              options={[]}
+              freeSolo
+              size="small"
+              value={tagsFilter}
+              onChange={(_, newValue) => setTagsFilter(newValue as string[])}
+              renderInput={(params) => (
+                <TextField
+                  {...params}
+                  placeholder="Filter by Tags"
+                  sx={{ bgcolor: 'background.paper' }}
+                />
+              )}
+              sx={{ width: 300 }}
+            />
+          </Stack>
+          <CommonTable
+            columns={columns}
+            rows={contacts}
+            paginationMode="server"
+            rowCount={totalCount}
+            paginationModel={paginationModel}
+            onPaginationModelChange={setPaginationModel}
+            loading={loadingContacts}
+          />
         </Grid>
       </Grid>
 
       {/* Contact Form Dialog */}
-      <Dialog open={openContactDialog} onClose={() => setOpenContactDialog(false)} maxWidth="sm" fullWidth>
+      <Dialog
+        open={openContactDialog}
+        onClose={() => setOpenContactDialog(false)}
+        maxWidth="sm"
+        fullWidth
+      >
         <DialogTitle sx={{ fontWeight: 700 }}>
           {activeContact?.id ? 'Edit Contact' : 'Create Contact'}
         </DialogTitle>
@@ -447,37 +660,52 @@ export function ContactsPage() {
               label="Full Name"
               fullWidth
               value={activeContact?.name || ''}
-              onChange={(e) => setActiveContact({ ...activeContact, name: e.target.value })}
+              onChange={(e) =>
+                setActiveContact({ ...activeContact, name: e.target.value })
+              }
             />
             <TextField
               label="Email Address"
               fullWidth
               value={activeContact?.email || ''}
-              onChange={(e) => setActiveContact({ ...activeContact, email: e.target.value })}
+              onChange={(e) =>
+                setActiveContact({ ...activeContact, email: e.target.value })
+              }
             />
             <TextField
               label="Organization / Company"
               fullWidth
               value={activeContact?.organization || ''}
-              onChange={(e) => setActiveContact({ ...activeContact, organization: e.target.value })}
+              onChange={(e) =>
+                setActiveContact({
+                  ...activeContact,
+                  organization: e.target.value,
+                })
+              }
             />
             <TextField
               label="Role / Title"
               fullWidth
               value={activeContact?.role || ''}
-              onChange={(e) => setActiveContact({ ...activeContact, role: e.target.value })}
+              onChange={(e) =>
+                setActiveContact({ ...activeContact, role: e.target.value })
+              }
             />
             <TextField
               label="LinkedIn URL"
               fullWidth
               value={activeContact?.linkedin || ''}
-              onChange={(e) => setActiveContact({ ...activeContact, linkedin: e.target.value })}
+              onChange={(e) =>
+                setActiveContact({ ...activeContact, linkedin: e.target.value })
+              }
             />
             <TextField
               label="Phone Number"
               fullWidth
               value={activeContact?.phone || ''}
-              onChange={(e) => setActiveContact({ ...activeContact, phone: e.target.value })}
+              onChange={(e) =>
+                setActiveContact({ ...activeContact, phone: e.target.value })
+              }
             />
             <TextField
               label="Tags (Comma separated)"
@@ -496,11 +724,21 @@ export function ContactsPage() {
       </Dialog>
 
       {/* Group Create Dialog */}
-      <Dialog open={openGroupDialog} onClose={() => setOpenGroupDialog(false)} maxWidth="xs" fullWidth>
+      <Dialog
+        open={openGroupDialog}
+        onClose={() => setOpenGroupDialog(false)}
+        maxWidth="xs"
+        fullWidth
+      >
         <DialogTitle sx={{ fontWeight: 700 }}>Create Contact Group</DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ mt: 1 }}>
-            <TextField label="Group Name" fullWidth value={groupName} onChange={(e) => setGroupName(e.target.value)} />
+            <TextField
+              label="Group Name"
+              fullWidth
+              value={groupName}
+              onChange={(e) => setGroupName(e.target.value)}
+            />
             <TextField
               label="Description (Optional)"
               fullWidth
@@ -520,12 +758,20 @@ export function ContactsPage() {
       </Dialog>
 
       {/* Import CSV Dialog */}
-      <Dialog open={openImportDialog} onClose={() => setOpenImportDialog(false)} maxWidth="sm" fullWidth>
-        <DialogTitle sx={{ fontWeight: 700 }}>Import Contacts from CSV</DialogTitle>
+      <Dialog
+        open={openImportDialog}
+        onClose={() => setOpenImportDialog(false)}
+        maxWidth="sm"
+        fullWidth
+      >
+        <DialogTitle sx={{ fontWeight: 700 }}>
+          Import Contacts from CSV
+        </DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ mt: 1 }}>
             <Typography variant="body2" color="text.secondary">
-              Paste comma-separated values (CSV) below. The first row must contain headers (e.g. <code>name,email,role,company,tags</code>).
+              Paste comma-separated values (CSV) below. The first row must
+              contain headers (e.g. <code>name,email,role,company,tags</code>).
             </Typography>
             <TextField
               placeholder="name,email,role,company&#10;John Doe,john@example.com,Recruiter,Google"
@@ -539,13 +785,22 @@ export function ContactsPage() {
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 3 }}>
           <Button onClick={() => setOpenImportDialog(false)}>Cancel</Button>
-          <Button variant="contained" onClick={handleImportCsv} disabled={!csvPaste}>
+          <Button
+            variant="contained"
+            onClick={handleImportCsv}
+            disabled={!csvPaste}
+          >
             Import
           </Button>
         </DialogActions>
       </Dialog>
       {/* Manage Groups Dialog */}
-      <Dialog open={openGroupsDialog} onClose={() => setOpenGroupsDialog(false)} maxWidth="xs" fullWidth>
+      <Dialog
+        open={openGroupsDialog}
+        onClose={() => setOpenGroupsDialog(false)}
+        maxWidth="xs"
+        fullWidth
+      >
         <DialogTitle sx={{ fontWeight: 700 }}>
           Manage Groups for {groupsContact?.name}
         </DialogTitle>
@@ -558,7 +813,8 @@ export function ContactsPage() {
             <Stack spacing={1} sx={{ mt: 1 }}>
               {groups.length === 0 ? (
                 <Typography variant="body2" color="text.secondary">
-                  No contact groups created yet. Go back and create a group first.
+                  No contact groups created yet. Go back and create a group
+                  first.
                 </Typography>
               ) : (
                 groups.map((group) => (
@@ -579,7 +835,11 @@ export function ContactsPage() {
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 3 }}>
           <Button onClick={() => setOpenGroupsDialog(false)}>Cancel</Button>
-          <Button variant="contained" onClick={handleSaveGroupMemberships} disabled={loadingMemberships}>
+          <Button
+            variant="contained"
+            onClick={handleSaveGroupMemberships}
+            disabled={loadingMemberships}
+          >
             Save
           </Button>
         </DialogActions>
@@ -591,10 +851,21 @@ export function ContactsPage() {
         onClose={() => setOpenTimeline(false)}
         maxWidth="sm"
         fullWidth
-        PaperProps={{ sx: { borderRadius: 4, overflow: 'hidden' } }}
+        slotProps={{ paper: { sx: { borderRadius: 4, overflow: 'hidden' } } }}
       >
-        <DialogTitle sx={{ bgcolor: '#311b92', color: '#ffffff', fontWeight: 800, px: 3, py: 2.5 }}>
-          <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center' }}>
+        <DialogTitle
+          sx={{
+            bgcolor: '#311b92',
+            color: '#ffffff',
+            fontWeight: 800,
+            px: 3,
+            py: 2.5,
+          }}
+        >
+          <Stack
+            direction="row"
+            sx={{ justifyContent: 'space-between', alignItems: 'center' }}
+          >
             <Typography variant="h6" sx={{ fontWeight: 800 }}>
               Candidate Insights
             </Typography>
@@ -603,15 +874,28 @@ export function ContactsPage() {
         </DialogTitle>
         <DialogContent sx={{ p: 3, bgcolor: '#f7f8fb' }}>
           {loadingTimeline ? (
-            <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', py: 8 }}>
+            <Box
+              sx={{
+                display: 'flex',
+                justifyContent: 'center',
+                alignItems: 'center',
+                py: 8,
+              }}
+            >
               <CircularProgress color="secondary" />
             </Box>
           ) : (
             <Stack spacing={3}>
               {/* Profile Card */}
-              <Paper variant="outlined" sx={{ p: 2, borderRadius: 3, bgcolor: '#ffffff' }}>
+              <Paper
+                variant="outlined"
+                sx={{ p: 2, borderRadius: 3, bgcolor: '#ffffff' }}
+              >
                 <Stack spacing={1}>
-                  <Typography variant="h5" sx={{ fontWeight: 850, color: '#311b92' }}>
+                  <Typography
+                    variant="h5"
+                    sx={{ fontWeight: 850, color: '#311b92' }}
+                  >
                     {timelineContact?.name}
                   </Typography>
                   <Typography variant="body2" color="text.secondary">
@@ -620,20 +904,49 @@ export function ContactsPage() {
                   </Typography>
                   <Divider sx={{ my: 1 }} />
                   <Grid container spacing={1}>
-                    <Grid item xs={12} sm={6}>
-                      <Typography variant="caption" color="text.secondary" display="block">Email</Typography>
-                      <Typography variant="body2" sx={{ fontWeight: 600 }}>{timelineContact?.email}</Typography>
+                    <Grid size={{ xs: 12, sm: 6 }}>
+                      <Typography
+                        variant="caption"
+                        color="text.secondary"
+                        sx={{ display: 'block' }}
+                      >
+                        Email
+                      </Typography>
+                      <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                        {timelineContact?.email}
+                      </Typography>
                     </Grid>
                     {timelineContact?.phone && (
-                      <Grid item xs={12} sm={6}>
-                        <Typography variant="caption" color="text.secondary" display="block">Phone</Typography>
-                        <Typography variant="body2" sx={{ fontWeight: 600 }}>{timelineContact.phone}</Typography>
+                      <Grid size={{ xs: 12, sm: 6 }}>
+                        <Typography
+                          variant="caption"
+                          color="text.secondary"
+                          sx={{ display: 'block' }}
+                        >
+                          Phone
+                        </Typography>
+                        <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                          {timelineContact.phone}
+                        </Typography>
                       </Grid>
                     )}
                     {timelineContact?.linkedin && (
-                      <Grid item xs={12}>
-                        <Typography variant="caption" color="text.secondary" display="block">LinkedIn Profile</Typography>
-                        <Typography variant="body2" sx={{ fontWeight: 600, color: '#0077b5', wordBreak: 'break-all' }}>
+                      <Grid size={{ xs: 12 }}>
+                        <Typography
+                          variant="caption"
+                          color="text.secondary"
+                          sx={{ display: 'block' }}
+                        >
+                          LinkedIn Profile
+                        </Typography>
+                        <Typography
+                          variant="body2"
+                          sx={{
+                            fontWeight: 600,
+                            color: '#0077b5',
+                            wordBreak: 'break-all',
+                          }}
+                        >
                           {timelineContact.linkedin}
                         </Typography>
                       </Grid>
@@ -643,81 +956,124 @@ export function ContactsPage() {
               </Paper>
 
               {/* Suggestions */}
-              {timelineData && (timelineData as any).suggestedNextActions && (timelineData as any).suggestedNextActions.length > 0 && (
-                <Stack spacing={1}>
-                  <Typography variant="subtitle2" sx={{ fontWeight: 800, color: '#311b92' }}>
-                    Suggested Actions
-                  </Typography>
+              {timelineData &&
+                (timelineData as any).suggestedNextActions &&
+                (timelineData as any).suggestedNextActions.length > 0 && (
                   <Stack spacing={1}>
-                    {(timelineData as any).suggestedNextActions.map((act: string, idx: number) => (
-                      <Paper
-                        key={idx}
-                        variant="outlined"
-                        sx={{
-                          p: 1.5,
-                          borderRadius: 2,
-                          bgcolor: '#ede7f6',
-                          borderLeft: '4px solid #673ab7',
-                          display: 'flex',
-                          alignItems: 'center',
-                        }}
-                      >
-                        <Typography variant="body2" sx={{ fontWeight: 700, color: '#311b92' }}>
-                          • {act}
-                        </Typography>
-                      </Paper>
-                    ))}
+                    <Typography
+                      variant="subtitle2"
+                      sx={{ fontWeight: 800, color: '#311b92' }}
+                    >
+                      Suggested Actions
+                    </Typography>
+                    <Stack spacing={1}>
+                      {(timelineData as any).suggestedNextActions.map(
+                        (act: string, idx: number) => (
+                          <Paper
+                            key={idx}
+                            variant="outlined"
+                            sx={{
+                              p: 1.5,
+                              borderRadius: 2,
+                              bgcolor: '#ede7f6',
+                              borderLeft: '4px solid #673ab7',
+                              display: 'flex',
+                              alignItems: 'center',
+                            }}
+                          >
+                            <Typography
+                              variant="body2"
+                              sx={{ fontWeight: 700, color: '#311b92' }}
+                            >
+                              • {act}
+                            </Typography>
+                          </Paper>
+                        ),
+                      )}
+                    </Stack>
                   </Stack>
-                </Stack>
-              )}
+                )}
 
               {/* Interaction Timeline */}
               <Stack spacing={1.5}>
-                <Typography variant="subtitle2" sx={{ fontWeight: 800, color: '#311b92' }}>
+                <Typography
+                  variant="subtitle2"
+                  sx={{ fontWeight: 800, color: '#311b92' }}
+                >
                   Outreach Activity Timeline
                 </Typography>
-                
-                {!(timelineData && (timelineData as any).timeline && (timelineData as any).timeline.length > 0) ? (
-                  <Paper variant="outlined" sx={{ p: 4, textAlign: 'center', borderRadius: 3, bgcolor: '#ffffff' }}>
+
+                {!(
+                  timelineData &&
+                  (timelineData as any).timeline &&
+                  (timelineData as any).timeline.length > 0
+                ) ? (
+                  <Paper
+                    variant="outlined"
+                    sx={{
+                      p: 4,
+                      textAlign: 'center',
+                      borderRadius: 3,
+                      bgcolor: '#ffffff',
+                    }}
+                  >
                     <Typography variant="body2" color="text.secondary">
-                      No outreach campaigns or follow-ups sent to this contact yet.
+                      No outreach campaigns or follow-ups sent to this contact
+                      yet.
                     </Typography>
                   </Paper>
                 ) : (
                   <Stack spacing={2}>
-                    {(timelineData as any).timeline.map((event: any, idx: number) => {
-                      let color = 'primary.main';
-                      if (event.type === 'reply') color = 'success.main';
-                      if (event.type === 'fail') color = 'error.main';
+                    {(timelineData as any).timeline.map(
+                      (event: any, idx: number) => {
+                        let color = 'primary.main';
+                        if (event.type === 'reply') color = 'success.main';
+                        if (event.type === 'fail') color = 'error.main';
 
-                      return (
-                        <Paper
-                          key={event.id || idx}
-                          variant="outlined"
-                          sx={{
-                            p: 2,
-                            borderRadius: 3,
-                            bgcolor: '#ffffff',
-                            position: 'relative',
-                            borderLeft: `5px solid ${color}`,
-                          }}
-                        >
-                          <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                            <Stack spacing={0.5}>
-                              <Typography variant="subtitle2" sx={{ fontWeight: 800, color }}>
-                                {event.title}
-                              </Typography>
-                              <Typography variant="body2" color="text.secondary">
-                                Subject: {event.description}
+                        return (
+                          <Paper
+                            key={event.id || idx}
+                            variant="outlined"
+                            sx={{
+                              p: 2,
+                              borderRadius: 3,
+                              bgcolor: '#ffffff',
+                              position: 'relative',
+                              borderLeft: `5px solid ${color}`,
+                            }}
+                          >
+                            <Stack
+                              direction="row"
+                              sx={{
+                                justifyContent: 'space-between',
+                                alignItems: 'flex-start',
+                              }}
+                            >
+                              <Stack spacing={0.5}>
+                                <Typography
+                                  variant="subtitle2"
+                                  sx={{ fontWeight: 800, color }}
+                                >
+                                  {event.title}
+                                </Typography>
+                                <Typography
+                                  variant="body2"
+                                  color="text.secondary"
+                                >
+                                  Subject: {event.description}
+                                </Typography>
+                              </Stack>
+                              <Typography
+                                variant="caption"
+                                color="text.disabled"
+                              >
+                                {new Date(event.timestamp).toLocaleDateString()}
                               </Typography>
                             </Stack>
-                            <Typography variant="caption" color="text.disabled">
-                              {new Date(event.timestamp).toLocaleDateString()}
-                            </Typography>
-                          </Stack>
-                        </Paper>
-                      );
-                    })}
+                          </Paper>
+                        );
+                      },
+                    )}
                   </Stack>
                 )}
               </Stack>
@@ -725,7 +1081,11 @@ export function ContactsPage() {
           )}
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 3, bgcolor: '#f7f8fb' }}>
-          <Button variant="contained" onClick={() => setOpenTimeline(false)} sx={{ bgcolor: '#311b92', '&:hover': { bgcolor: '#1a237e' } }}>
+          <Button
+            variant="contained"
+            onClick={() => setOpenTimeline(false)}
+            sx={{ bgcolor: '#311b92', '&:hover': { bgcolor: '#1a237e' } }}
+          >
             Close Insights
           </Button>
         </DialogActions>
